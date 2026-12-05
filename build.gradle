@@ -1,4 +1,66 @@
-plugins { id 'base' }
+buildscript {
+    repositories {
+        mavenCentral()
+        maven { name = 'Fabric'; url = 'https://maven.fabricmc.net' }
+        maven { name = 'AliyunMirror'; url = 'https://maven.aliyun.com/repository/public' }
+    }
+    dependencies {
+        def mc = project.providers.gradleProperty('mc').getOrElse('26.3')
+        def propsFile = new File(project.rootDir, "versions/mc-${mc}/gradle.properties")
+        def props = new Properties()
+        if (propsFile.exists()) { propsFile.withInputStream { props.load(it) } }
+        classpath "net.fabricmc:fabric-loom:${props.getProperty('loom_version', '1.17.3')}"
+    }
+}
 
-tasks.named('build') { dependsOn(':fabric:build') }
-tasks.named('clean') { dependsOn(':fabric:clean') }
+// One Loom flavour per generation: 26.x uses the non-remapping plugin, older versions the
+// remapping one. Both live in the artifact above, so the id can be chosen at runtime.
+// Quilt reuses the Fabric artifact and needs no Minecraft dependency of its own.
+apply plugin: 'base'
+
+def compatPath = ":compat:${gradle.ext.compatGeneration}"
+def loomProjects = ['common', 'platform-fabric']
+subprojects {
+    if (loomProjects.contains(project.name) || project.path == compatPath) {
+        apply plugin: gradle.ext.loomPlugin
+    }
+}
+
+// 每版本坐标文件：versions/mc-<ver>/gradle.properties
+def mc = providers.gradleProperty('mc').getOrElse('26.3')
+def versionPropsFile = file("versions/mc-${mc}/gradle.properties")
+if (!versionPropsFile.exists()) {
+    throw new GradleException("Missing version config: ${versionPropsFile}")
+}
+def versionProps = new Properties()
+versionPropsFile.withInputStream { versionProps.load(it) }
+
+ext.mcVersionProps = versionProps
+ext.mcVersionName = mc
+
+subprojects {
+    versionProps.each { k, v -> project.ext.set(k as String, v) }
+}
+
+tasks.register('printMatrix') {
+    doLast {
+        println "mc=${mc}"
+        versionProps.each { k, v -> println "  ${k}=${v}" }
+    }
+}
+// Builds every target the current checkout can produce for one Minecraft version.
+// Usage: ./gradlew buildAll -Pmc=<ver>
+tasks.register('buildAll') {
+    group = 'build'
+    description = 'Builds every platform artifact for the selected Minecraft version.'
+    dependsOn subprojects.findAll { it.name != 'common' && !it.path.startsWith(':compat:') }
+            .collect { it.tasks.matching { task -> task.name == 'build' } }
+}
+// Diagnostic helper: dumps the compile classpath of :common so javac can be run directly.
+tasks.register('printCompileClasspath') {
+    doLast {
+        def cp = project(':common').configurations.compileClasspath.files.join(File.pathSeparator)
+        new File(project.rootDir, 'build/common-cp.txt').text = cp
+        println 'wrote build/common-cp.txt (' + cp.split(File.pathSeparator).length + ' entries)'
+    }
+}

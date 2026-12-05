@@ -1,0 +1,189 @@
+apply plugin: 'java'
+
+// Quilt runs Fabric mods directly: Quilt Loader reads fabric.mod.json and provides Mixin and the
+// Fabric loader API, so this module only swaps the metadata and repackages the Fabric artifact.
+base {
+    archivesName = "${mod_id}-quilt-${minecraft_version}"
+}
+
+dependencies {
+    implementation project(':platform-fabric')
+}
+
+// The Fabric module finishes remapped generations in remapJar and native ones in jar; both write the
+// same final name. Pick whichever task actually produced the published artifact, otherwise the
+// nested META-INF/jars/*.jar dependencies added by include() are missed.
+def fabricArtifactTask = gradle.ext.loomNeedsMappings ? 'remapJar' : 'jar'
+
+// Bundled jars are published against the namespace their own build targeted. A remapped generation
+// runs in intermediary, so the access wideners are used as published. An unobfuscated generation
+// runs in the official namespace and Quilt does not remap it (its log says "Not remapping mods
+// because intermediary is missing!"), which makes every bundled access widener fail with
+// "Namespace (intermediary) does not match current runtime namespace (official)". The metadata
+// cannot simply omit intermediate_mappings either: the field then defaults to the hashed mappings
+// that this loader rejects outright, so the declaration stays and the bundled access wideners are
+// flipped to official instead.
+// Mixin configs inside the bundled jars also pin a compatibility level, and the Mixin build Quilt
+// bundles has no constant above Java 21 ("specifies compatibility level JAVA_25 which is not
+// recognised"). Dropping the key is not an option either: it then falls back to the archaic
+// default and rejects modern bytecode ("requires the following unsupported language features:
+// [NESTING], these features require compatibility level JAVA_11"), so the level is clamped to
+// the highest one the Mixin build on that generation knows about: the remapped generations ship
+// Mixin 0.8.5, whose CompatibilityLevel enum stops at JAVA_17, while the unobfuscated ones ship
+// 0.8.7 and accept JAVA_21.
+def patchBundledJar = { File scratchDir, String name, byte[] data ->
+    def toOfficial = !gradle.ext.loomNeedsMappings
+    def clampLevel = gradle.ext.loomNeedsMappings ? 'JAVA_17' : 'JAVA_21'
+    def scratch = new File(scratchDir, 'nested-' + name.replace('/', '_'))
+    scratch.bytes = data
+    def patched = new ByteArrayOutputStream()
+    def changed = false
+    def zip = new java.util.zip.ZipFile(scratch)
+    try {
+        new java.util.zip.ZipOutputStream(patched).withCloseable { zout ->
+            zip.entries().each { nestedEntry ->
+                if (nestedEntry.isDirectory()) return
+                def content = zip.getInputStream(nestedEntry).bytes
+                if (toOfficial && nestedEntry.name.endsWith('.accesswidener')) {
+                    def text = new String(content, 'UTF-8')
+                    def lineEnd = text.indexOf('\n')
+                    def header = lineEnd < 0 ? text : text.substring(0, lineEnd)
+                    if (header.contains('intermediary')) {
+                        header = header.replace('intermediary', 'official')
+                        content = (lineEnd < 0 ? header : header + text.substring(lineEnd)).getBytes('UTF-8')
+                        changed = true
+                    }
+                } else if (nestedEntry.name.endsWith('.mixins.json') || nestedEntry.name.endsWith('.mixin.json')) {
+                    def text = new String(content, 'UTF-8')
+                    def clamped = text.replaceAll(/"compatibilityLevel"\s*:\s*"JAVA_\d+"/,
+                            '"compatibilityLevel": "' + clampLevel + '"')
+                    if (!clamped.contains('compatibilityLevel')) {
+                        clamped = clamped.replaceFirst(/\{/, '{ "compatibilityLevel": "' + clampLevel + '",')
+                    }
+                    if (clamped != text) {
+                        content = clamped.getBytes('UTF-8')
+                        changed = true
+                    }
+                }
+                zout.putNextEntry(new java.util.zip.ZipEntry(nestedEntry.name))
+                zout.write(content)
+                zout.closeEntry()
+            }
+        }
+    } finally {
+        zip.close()
+        scratch.delete()
+    }
+    changed ? patched.toByteArray() : data
+}
+
+jar {
+    archiveFileName.set("${mod_id}-quilt-${minecraft_version}-v${version}.jar")
+    exclude '**/*.md'
+
+    def fabricJar = project(':platform-fabric').tasks.named(fabricArtifactTask).flatMap { it.archiveFile }
+    dependsOn project(':platform-fabric').tasks.named(fabricArtifactTask)
+    inputs.file(fabricJar)
+
+    // Copy the archive entry by entry so nested jars stay jars. Unpacking the Fabric artifact with
+    // zipTree() flattens META-INF/jars/*.jar into ordinary files, which shipped a jar without SQLite
+    // and SnakeYAML for the remapped generations.
+    // The copy runs in doFirst and not inside from({}). Gradle resolves a lazy from({}) closure
+    // while it still walks the task graph to collect dependencies, so it opened the Fabric archive
+    // before the Fabric jar task had produced it and aborted the whole build with
+    // NoSuchFileException on a clean checkout (a dirty build/libs hid this for a long time).
+    def fabricStaging = new File(temporaryDir, 'fabric-content')
+    from(fabricStaging)
+    doFirst {
+        def archive = fabricJar.get().asFile
+        fabricStaging.deleteDir()
+        fabricStaging.mkdirs()
+        def zip = new java.util.zip.ZipFile(archive)
+        try {
+            zip.entries().each { entry ->
+                if (entry.isDirectory()) return
+                // fabric.mod.json is kept on purpose: Quilt Loader reads it too, and it is what
+                // declares the nested mods (SGUI among them) that the click mixins live in.
+                def target = new File(fabricStaging, entry.name)
+                target.parentFile.mkdirs()
+                zip.getInputStream(entry).withStream { input ->
+                    target.withOutputStream { output -> output << input }
+                }
+            }
+        } finally {
+            zip.close()
+        }
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(rootProject.file('LICENSE')) {
+        rename { "${it}-${mod_id}" }
+    }
+
+    // Quilt prefers quilt.mod.json over fabric.mod.json, so the nested jars declared for Fabric are
+    // invisible to it: Quilt only loads the jars named in its own "jars" array, and every entry has
+    // to be a plain string (V1ModMetadataReader.readStringList). Without the list SGUI, SnakeYAML
+    // and SQLite never reach the classpath and the mod dies with NoClassDefFoundError as soon as it
+    // touches the configuration. The list is only known after the Fabric artifact exists, so the
+    // copy inside this archive is rewritten once the jar itself has been assembled.
+    doLast {
+        def archive = archiveFile.get().asFile
+        def nested = []
+        def source = new java.util.zip.ZipFile(archive)
+        try {
+            source.entries().each { entry ->
+                if (entry.name.startsWith('META-INF/jars/') && entry.name.endsWith('.jar')) {
+                    nested << entry.name
+                }
+            }
+        } finally {
+            source.close()
+        }
+        if (nested.isEmpty()) return
+
+        def rewritten = new File(temporaryDir, 'rewritten.jar')
+        rewritten.delete()
+        def output = new java.util.zip.ZipOutputStream(new FileOutputStream(rewritten))
+        def input = new java.util.zip.ZipFile(archive)
+        try {
+            input.entries().each { entry ->
+                if (entry.isDirectory()) return
+                def bytes = input.getInputStream(entry).bytes
+                if (entry.name == 'quilt.mod.json') {
+                    def metadata = new groovy.json.JsonSlurper().parse(bytes, 'UTF-8')
+                    metadata.get('quilt_loader').put('jars', nested)
+                    bytes = groovy.json.JsonOutput.toJson(metadata).getBytes('UTF-8')
+                } else if (entry.name.startsWith('META-INF/jars/') && entry.name.endsWith('.jar')) {
+                    bytes = patchBundledJar(temporaryDir, entry.name, bytes)
+                }
+                output.putNextEntry(new java.util.zip.ZipEntry(entry.name))
+                output.write(bytes)
+                output.closeEntry()
+            }
+        } finally {
+            input.close()
+            output.close()
+        }
+        java.nio.file.Files.move(rewritten.toPath(), archive.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+processResources {
+    def expandProps = [
+        'version'                : version,
+        'group'                  : project.group,
+        'minecraft_version'      : minecraft_version,
+        'loader_version'         : loader_version,
+        'mod_name'               : mod_name,
+        'mod_author'             : mod_author,
+        'mod_id'                 : mod_id,
+        'license'                : license,
+        'description'            : project.description ?: description,
+        // quilt.mod.json declares the Java and Minecraft floors it was compiled against.
+        'java_version'           : java_version,
+        'minecraft_version_range': minecraft_version_range
+    ]
+    inputs.properties(expandProps)
+    filesMatching(['quilt.mod.json']) {
+        expand expandProps
+    }
+}

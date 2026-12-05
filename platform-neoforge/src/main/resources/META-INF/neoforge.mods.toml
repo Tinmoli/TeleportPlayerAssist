@@ -1,0 +1,38 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="${license}"
+
+[[mods]]
+modId="${mod_id}"
+version="${version}"
+displayName="${mod_name}"
+authors="${mod_author}"
+description='''${description}'''
+
+# The range is derived from the version this jar was built against, but only down to the minor
+# line: a server running 21.1.252 must accept a jar built against 21.1.268. Forge-family
+# dependencies use "mandatory" here too; NeoForge still reads the type/versionRange pair, and
+# both keys are accepted, so the shared template stays valid on either loader.
+[[dependencies.${mod_id}]]
+    modId="neoforge"
+    type="required"
+    versionRange="${neoforge_version_range}"
+    ordering="NONE"
+    side="SERVER"
+
+[[dependencies.${mod_id}]]
+    modId="minecraft"
+    type="required"
+    versionRange="${minecraft_version_range}"
+    ordering="NONE"
+    side="SERVER"
+
+# Bundled libraries live in META-INF/jarjar and are registered by META-INF/jarjar/metadata.json.
+# They must NOT be declared as dependencies here: NeoForge treats a contained jar without its own
+# mod metadata as a plain library on the classpath, not as a mod, so a dependency block on it can
+# never be satisfied and startup dies with "... is not installed".
+# NeoForge reads mixin configs from this table (ModFileParser keys "mixins" and "config"); Forge
+# instead reads the MixinConfigs manifest attribute. Fabric/Quilt read fabric.mod.json. All three
+# point at the same file.
+[[mixins]]
+    config="assets/teleportplayerassist/teleportplayerassist.mixins.json"

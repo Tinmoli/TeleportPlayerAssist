@@ -1,14 +1,20 @@
 pluginManagement {
+    def mcVer = settings.providers.gradleProperty('mc').getOrElse('26.3')
+    def propsFile = new File(settings.rootDir, "versions/mc-${mcVer}/gradle.properties")
+    def mcProps = new Properties()
+    if (propsFile.exists()) { propsFile.withInputStream { mcProps.load(it) } }
     repositories {
         gradlePluginPortal()
         mavenCentral()
-        maven {
-            name = 'Fabric'
-            url = 'https://maven.fabricmc.net'
-        }
-        maven {
-            name = 'AliyunMirror'
-            url = 'https://maven.aliyun.com/repository/public'
+        maven { name = 'Fabric'; url = 'https://maven.fabricmc.net' }
+        maven { name = 'MinecraftForge'; url = 'https://maven.minecraftforge.net' }
+        maven { name = 'AliyunMirror'; url = 'https://maven.aliyun.com/repository/public' }
+    }
+    resolutionStrategy {
+        eachPlugin {
+            if (requested.id.id == 'fabric-loom' || requested.id.id == 'net.fabricmc.fabric-loom') {
+                useModule("net.fabricmc:fabric-loom:${mcProps.getProperty('loom_version', '1.17.3')}")
+            }
         }
     }
 }
@@ -21,31 +27,55 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_PROJECT)
     repositories {
         mavenCentral()
-        maven {
-            name = 'AliyunMirror'
-            url = 'https://maven.aliyun.com/repository/public'
-        }
-        maven {
-            name = 'FabricMC'
-            url = 'https://maven.fabricmc.net'
-        }
-        maven {
-            name = 'MinecraftLibraries'
-            url = 'https://libraries.minecraft.net'
-        }
+        maven { name = 'AliyunMirror'; url = 'https://maven.aliyun.com/repository/public' }
+        maven { name = 'FabricMC'; url = 'https://maven.fabricmc.net' }
+        maven { name = 'MinecraftForge'; url = 'https://maven.minecraftforge.net' }
+        maven { name = 'NeoForged'; url = 'https://maven.neoforged.net/releases' }
+        maven { name = 'MinecraftLibraries'; url = 'https://libraries.minecraft.net' }
+        maven { name = 'Nucleoid'; url = 'https://maven.nucleoid.xyz' }
         exclusiveContent {
             forRepository {
-                maven {
-                    name = 'Sponge'
-                    url = 'https://repo.spongepowered.org/repository/maven-public'
-                }
+                maven { name = 'Sponge'; url = 'https://repo.spongepowered.org/repository/maven-public' }
             }
-            filter {
-                includeGroupAndSubgroups('org.spongepowered')
-            }
+            filter { includeGroupAndSubgroups('org.spongepowered') }
         }
     }
 }
 
-rootProject.name = "Tpa"
-include("fabric")
+rootProject.name = 'Tpa'
+
+def mc = providers.gradleProperty('mc').getOrElse('26.3')
+def versionPropsFile = new File(settings.rootDir, "versions/mc-${mc}/gradle.properties")
+def versionProps = new Properties()
+if (versionPropsFile.exists()) { versionPropsFile.withInputStream { versionProps.load(it) } }
+
+// One Loom flavour per Minecraft generation: unobfuscated 26.x uses the non-remapping plugin,
+// older obfuscated versions need the regular remapping plugin plus Mojang mappings.
+def loomPlugin = versionProps.getProperty('loom_plugin', 'net.fabricmc.fabric-loom')
+def compatGeneration = versionProps.getProperty('compat_generation', '26.x')
+gradle.ext.loomPlugin = loomPlugin
+gradle.ext.loomNeedsMappings = loomPlugin.endsWith('-remap')
+gradle.ext.compatGeneration = compatGeneration
+// The click enum and the tooltip component moved at different releases, so a version may need the
+// menu of one generation together with the decoration of another. Both default to the compat
+// generation when the version does not say otherwise.
+gradle.ext.menuGeneration = versionProps.getProperty('menu_generation', compatGeneration)
+gradle.ext.decorationGeneration = versionProps.getProperty('decoration_generation', compatGeneration)
+gradle.ext.mcVersion = mc
+
+include('common')
+include('platform-fabric')
+include('platform-quilt')
+// NeoForge starts at 1.20.2, so a version without a neoforge_version coordinate has no
+// NeoForge target and must not pull the module in (its artifacts cannot be resolved).
+['platform-neoforge', 'platform-forge'].each { name ->
+    if (!new File(settings.rootDir, name).isDirectory()) return
+    if (name == 'platform-neoforge' && !versionProps.getProperty('neoforge_version')) return
+    include(name)
+}
+def compatDir = new File(settings.rootDir, "compat/${compatGeneration}")
+if (compatDir.isDirectory()) {
+    include("compat:${compatGeneration}")
+} else {
+    logger.lifecycle("compat/${compatGeneration} is not implemented yet; only the platform module builds")
+}

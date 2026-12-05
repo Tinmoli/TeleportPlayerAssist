@@ -1,0 +1,53 @@
+apply plugin: 'java-library'
+
+java {
+    sourceCompatibility = JavaVersion.toVersion(java_version)
+    targetCompatibility = JavaVersion.toVersion(java_version)
+}
+
+repositories {
+    mavenCentral()
+    maven { name = 'AliyunMirror'; url = 'https://maven.aliyun.com/repository/public' }
+    exclusiveContent {
+        forRepository {
+            maven { name = 'Sponge'; url = 'https://repo.spongepowered.org/repository/maven-public' }
+        }
+        filter { includeGroupAndSubgroups('org.spongepowered') }
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    if (gradle.ext.loomNeedsMappings) {
+        mappings loom.officialMojangMappings()
+    }
+    compileOnly "net.fabricmc:fabric-loader:${loader_version}"
+    compileOnly 'org.spongepowered:mixin:0.8.5'
+    compileOnly 'io.github.llamalad7:mixinextras-common:0.3.5'
+    annotationProcessor 'io.github.llamalad7:mixinextras-common:0.3.5'
+    api 'org.yaml:snakeyaml:2.2'
+    compileOnly 'org.xerial:sqlite-jdbc:3.46.1.0'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = Integer.parseInt(java_version)
+}
+
+loom {
+    accessWidenerPath = file('src/main/resources/assets/teleportplayerassist/teleportplayerassist.accesswidener')
+}
+
+// Mixin config and other shared resources carry build placeholders (java level).
+processResources {
+    def expandProps = [
+        'version'          : version,
+        'java_version'     : java_version,
+        'minecraft_version': minecraft_version,
+        'chunk_mixin'      : chunk_mixin == null ? '' : chunk_mixin
+    ]
+    inputs.properties(expandProps)
+    filesMatching(['**/*.mixins.json']) {
+        expand expandProps
+    }
+}

@@ -1,0 +1,17 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "tpa.mixin",
+  "refmap": "assets/teleportplayerassist/teleportplayerassist.refmap.json",
+  "mixins": [
+    "ServerStartMixin",
+    "PlayerDeathMixin",
+    "CommandsMixin",
+    ${chunk_mixin}"RtpTickMixin"
+  ],
+  "client": [],
+  "server": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,152 @@
+base {
+    archivesName = "${mod_id}-fabric-${minecraft_version}"
+}
+
+java {
+    sourceCompatibility = JavaVersion.toVersion(java_version)
+    targetCompatibility = JavaVersion.toVersion(java_version)
+}
+
+repositories {
+    mavenCentral()
+    maven { name = 'AliyunMirror'; url = 'https://maven.aliyun.com/repository/public' }
+    exclusiveContent {
+        forRepository {
+            maven { name = 'Sponge'; url = 'https://repo.spongepowered.org/repository/maven-public' }
+        }
+        filter { includeGroupAndSubgroups('org.spongepowered') }
+    }
+    maven { url = 'https://maven.nucleoid.xyz' }
+    maven { url = 'https://libraries.minecraft.net' }
+}
+
+configurations {
+    // SGUI must not go through Loom's mod remapping on obfuscated versions, so it is a plain
+    // compile-only dependency there and the jar is nested manually below.
+    sguiRuntime
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    if (gradle.ext.loomNeedsMappings) {
+        mappings loom.officialMojangMappings()
+    }
+    implementation "net.fabricmc:fabric-loader:${loader_version}"
+    implementation project(':common')
+    if (findProject(":compat:${gradle.ext.compatGeneration}") != null) {
+        implementation project(":compat:${gradle.ext.compatGeneration}")
+    }
+    compileOnly 'org.spongepowered:mixin:0.8.5'
+    compileOnly 'io.github.llamalad7:mixinextras-common:0.3.5'
+    annotationProcessor 'io.github.llamalad7:mixinextras-common:0.3.5'
+
+    // Remapping generations (1.20.1-1.21.11) crash Loom when a mod jar goes through
+    // include(), so there SGUI is a plain mod dependency and the jar is nested at package
+    // time instead. 26.x is unobfuscated and uses include() directly.
+    if (gradle.ext.loomNeedsMappings) {
+        // SGUI must be a mod dependency here so its Yarn-era names get remapped, but going through
+        // include() makes Loom remap the mod jar during configuration and abort the build, so the
+        // compile dependency and the packaged jar are declared separately.
+        modCompileOnly("eu.pb4:sgui:${sgui_version}")
+        sguiRuntime("eu.pb4:sgui:${sgui_version}")
+        include('org.yaml:snakeyaml:2.2')
+        include('org.xerial:sqlite-jdbc:3.46.1.0')
+    } else {
+        include(implementation("eu.pb4:sgui:${sgui_version}"))
+        include('org.yaml:snakeyaml:2.2')
+        include(implementation('org.xerial:sqlite-jdbc:3.46.1.0'))
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = Integer.parseInt(java_version)
+}
+
+loom {
+    accessWidenerPath = rootProject.file('common/src/main/resources/assets/teleportplayerassist/teleportplayerassist.accesswidener')
+
+    runs {
+        server {
+            // Headless verification server: offline mode, flat world, RCON for scripted checks.
+            vmArg '-Dtpa.verify=true'
+            runDir 'run/server'
+        }
+    }
+}
+
+// Remapped generations nest SGUI by hand, so Loom cannot list it in the mod metadata.
+// Fabric only loads nested mods named in the jars array, and without the entry SGUI's classes
+// and mixins stay invisible - the GUI opens but every click is ignored.
+
+processResources {
+    def expandProps = [
+        'version'                : version,
+        'group'                  : project.group,
+        'minecraft_version'      : minecraft_version,
+        'minecraft_version_range': minecraft_version_range,
+        'loader_version'         : loader_version,
+        'loom_version'           : loom_version,
+        'mod_name'               : mod_name,
+        'mod_author'             : mod_author,
+        'mod_id'                 : mod_id,
+        'license'                : license,
+        'description'            : project.description ?: description,
+        'credits'                : credits,
+        'java_version'           : java_version,
+        // Remapped generations nest SGUI by hand, so the metadata has to declare it: Fabric only
+        // loads nested mods listed here, and without this entry SGUI's mixins never run.
+        'sgui_jar_entry'         : gradle.ext.loomNeedsMappings
+                ? '"jars": [ { "file": "META-INF/jars/sgui-' + sgui_version + '.jar" } ],'
+                : ''
+    ]
+
+    var jsonExpandProps = expandProps.collectEntries {
+        key, value -> [(key): value instanceof String ? value.replace('\n', '\\n') : value]
+    }
+
+    filesMatching(['pack.mcmeta', 'fabric.mod.json', '**/*.mixins.json']) {
+        expand jsonExpandProps
+    }
+
+    inputs.properties(expandProps)
+}
+
+// Remapping generations finish in remapJar, which otherwise keeps the default name.
+tasks.matching { it.name == 'remapJar' }.configureEach {
+    archiveFileName.set("${mod_id}-fabric-${minecraft_version}-v${version}.jar")
+}
+
+jar {
+    archiveFileName.set("${mod_id}-fabric-${minecraft_version}-v${version}.jar")
+    exclude '**/*.md'
+
+    // Inline the common and generation modules so the artifact is a single loadable jar.
+    // SGUI is inlined for remapping generations because include() would remap the mod jar during
+    // configuration; 26.x nests it via include() third-party dependency.
+    // Nested compat projects produce jars named after the leaf directory, so select the project
+    // outputs explicitly instead of matching on the jar file name.
+    def inlined = files(
+            project(':common').tasks.named('jar').flatMap { it.archiveFile },
+            findProject(":compat:${gradle.ext.compatGeneration}") == null ? [] :
+                    project(":compat:${gradle.ext.compatGeneration}").tasks.named('jar').flatMap { it.archiveFile })
+    inputs.files(inlined)
+    from { inlined.collect { zipTree(it) } }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+    // SGUI must ship as a nested mod jar, not as flattened classes.
+    //
+    // Flattening used to keep the build alive (include() makes Loom remap the mod jar during
+    // configuration and abort), but it also dropped SGUI's fabric.mod.json and sgui.mixins.json.
+    // Fabric only loads mixins declared by a nested mod, so its ScreenHandlerMixin never ran and
+    // every click in the GUI was ignored.
+    if (gradle.ext.loomNeedsMappings) {
+        from(configurations.sguiRuntime) {
+            into 'META-INF/jars'
+        }
+    }
+
+    from(rootProject.file('LICENSE')) {
+        rename { "${it}-${mod_id}" }
+    }
+}

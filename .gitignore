@@ -1,46 +1,74 @@
-# Build and caches
+# ---------- Gradle ----------
 .gradle/
 .gradle-local/
 build/
-bin/
 out/
-dist/
+bin/
 gradle-*-bin.zip
 
-# Editors and OS
-.idea/
-.vscode/
-*.iml
-.classpath
-.project
-.settings/
-.DS_Store
-Thumbs.db
-desktop.ini
+# ---------- 编译与打包产物 ----------
+*.class
+*.jar
+# The wrapper jar is source: without it a fresh clone cannot run ./gradlew.
+!gradle/wrapper/gradle-wrapper.jar
 
-# Local runtime data, logs and backups
+# ---------- 每台机器各自生成的工具链与工具目录 ----------
+.jdks/
+.tools/
+
+# ---------- 发行产物 ----------
+# Built jars are published as GitHub Releases; the build output lives in platform-*/build/libs.
+dist/
+
+# ---------- 本地运行数据 ----------
 run/
 logs/
 /config/
 /world*/
 *.log
-*.db*
-*.sqlite*
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
 *.bak
 backups/
+*.tmp
+/tmp/
+*.args
+hs_err_pid*
+replay_pid*
+fabric-content/
+repackage/
 
-# Temporary tests, reports and development documents
-[tT]est/
-[tT]ests/
-test-results/
-test-reports/
-reports/
-coverage/
-*Test.java
-*Tests.java
-test_*
-*_test.*
-[tT][eE][sS][tT]*.md
-[tT][eE][sS][tT]*.txt
-[tT][eE][sS][tT]*.html
-[dD][eE][vV][eE][lL][oO][pP][mM][eE][nN][tT]*
+# ---------- 发布脚本的运行痕迹 ----------
+.modrinth-publish-*.log
+release-notes.md
+
+# ---------- 本地开发笔记与交接文档 ----------
+# Kept out of the public repository on purpose: they are working notes about
+# this checkout, not part of the released mod.
+docs/
+AGENTS.md
+
+# ---------- 验证用测试服务器 ----------
+server/
+
+# ---------- 编辑器与 IDE ----------
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+
+# ---------- 操作系统 ----------
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+*~
+*.swp
+*.swo

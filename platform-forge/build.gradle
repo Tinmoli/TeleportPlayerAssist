@@ -1,0 +1,350 @@
+import groovy.json.JsonOutput
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.zip.GZIPInputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
+// Forge support for 26.x. Modelled on the official Forge MDK for this Minecraft version:
+// 26.1+ ships Java 25 to players and ForgeGradle 7 replaced the old `minecraft { mappings }`
+// block with a mavenizer that publishes the patched game itself.
+plugins {
+    id 'java'
+    id 'net.minecraftforge.gradle' version '[7.0.17,8)'
+}
+
+def mc = (providers.gradleProperty('mc').getOrElse('26.3') as String).trim()
+def propsFile = new File(projectDir, "../versions/mc-${mc}/gradle.properties")
+def vp = new Properties()
+vp.load(new FileInputStream(propsFile))
+
+def mcVersion = vp.minecraft_version
+def forgeVersion = vp.forge_version
+def javaVersion = vp.java_version as int
+
+def rootProps = new Properties()
+rootProps.load(new FileInputStream(file('../gradle.properties')))
+
+version = rootProps.version
+group = rootProps.group
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
+
+minecraft {
+    runs {
+        configureEach {
+            workingDir = layout.projectDirectory.dir('run')
+        }
+        register('server') {
+            args '--nogui'
+        }
+    }
+}
+
+repositories {
+    // Mirrors come first: forgeMaven carries no third-party libraries and its DNS intermittently
+    // fails on this machine, so a missing artifact would cost a multi-minute timeout there.
+    // Misses fall through to the next repository, so the order is free.
+    maven { name = 'AliyunMirror'; url = 'https://maven.aliyun.com/repository/public' }
+    mavenCentral()
+    maven { name = 'Nucleoid'; url = 'https://maven.nucleoid.xyz' }
+    // Publishes the patched/mapped Minecraft that just got built; without it nothing resolves.
+    minecraft.mavenizer(it)
+    maven fg.forgeMaven
+    maven fg.minecraftLibsMaven
+}
+
+sourceSets {
+    main {
+        java {
+            // The menu and the item decoration each follow their own API boundary: 1.21.11 kept the
+            // legacy click enum but already moved to the modern tooltip component, so the two are
+            // selected independently.
+            srcDirs = [
+                "src/main/java-menu-${vp.menu_generation ?: vp.compat_generation}",
+                "src/main/java-decoration-${vp.decoration_generation ?: vp.compat_generation}",
+                '../common/src/main/java',
+                "../compat/${vp.compat_generation}/src/main/java",
+                'src/main/java'
+            ]
+        }
+        resources {
+            srcDirs = ['../common/src/main/resources', 'src/main/resources']
+        }
+    }
+}
+
+dependencies {
+    implementation minecraft.dependency("net.minecraftforge:forge:${mcVersion}-${forgeVersion}")
+    // The validator tracks the 26.x event bus API and rejects the older one, so it is only wired in
+    // for that generation; the rest compile without it.
+    if (forgeVersion.startsWith('26.')) {
+        annotationProcessor 'net.minecraftforge:eventbus-validator:7.0.6'
+    }
+
+    // Libraries the shared business code needs; SGUI is Fabric-only so the vanilla container
+    // backend replaces it here.
+    implementation 'org.yaml:snakeyaml:2.2'
+    implementation 'org.xerial:sqlite-jdbc:3.46.1.0'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+processResources {
+    def forgeLoaderMajor = forgeVersion.split('\\.')[0]
+    def expandProps = [
+        'version': version,
+        'minecraft_version': mcVersion,
+        'forge_version': forgeVersion,
+        'mod_id': rootProps.mod_id,
+        'mod_name': rootProps.mod_name,
+        'mod_author': rootProps.mod_author,
+        'description': rootProps.description,
+        'license': rootProps.license,
+        'java_version': vp.java_version,
+        // Forge's loader keeps one major per Minecraft era; derive the range from the version in use.
+        'forge_loader_range': "[${forgeLoaderMajor},)",
+        'forge_version_range': "[${forgeLoaderMajor},)",
+        // Pinned to the exact Minecraft this jar was built for: a forge build carries patched
+        // vanilla references, so it must not be offered to a different game version at all.
+        'minecraft_version_range': "[${mcVersion}]",
+        'chunk_mixin': vp.chunk_mixin ?: ''
+    ]
+    inputs.properties(expandProps)
+    filesMatching(['META-INF/mods.toml', '**/*.mixins.json']) {
+        expand expandProps
+    }
+}
+
+// Maven coordinates of the bundled libraries, kept next to the file list so the two cannot drift.
+def jarjarLibs = [
+        [file: "sqlite-jdbc-3.46.1.0.jar", group: "org.xerial", artifact: "sqlite-jdbc", version: "3.46.1.0"],
+        [file: "snakeyaml-2.2.jar", group: "org.yaml", artifact: "snakeyaml", version: "2.2"]
+]
+
+def jarjarMetaDir = layout.buildDirectory.dir("jarjar-meta")
+
+def writeJarjarMetadata = tasks.register("writeJarjarMetadata") {
+    def outDir = jarjarMetaDir
+    def libs = jarjarLibs
+    outputs.dir(outDir)
+    doLast {
+        def entries = libs.collect { lib ->
+            "    {\n" +
+            "      \"identifier\": { \"group\": \"${lib.group}\", \"artifact\": \"${lib.artifact}\" },\n" +
+            "      \"version\": { \"range\": \"[${lib.version},)\", \"artifactVersion\": \"${lib.version}\" },\n" +
+            "      \"path\": \"META-INF/jarjar/${lib.file}\",\n" +
+            "      \"isObfuscated\": false\n" +
+            "    }"
+        }
+        def target = new File(outDir.get().asFile, "META-INF/jarjar/metadata.json")
+        target.parentFile.mkdirs()
+        target.text = "{\n  \"jars\": [\n" + entries.join(",\n") + "\n  ]\n}\n"
+    }
+}
+
+jar {
+    archiveFileName.set("${rootProps.mod_id}-forge-${mcVersion}-v${version}.jar")
+    exclude '**/*.md'
+
+    // Runtime libraries have to ship inside the jar: Forge does not put arbitrary Maven artifacts on
+    // a mod's classpath, and common/ needs SnakeYAML for the config file and the SQLite driver for
+    // storage. They are read from the Gradle cache by path so the JarJar configuration does not have
+    // to resolve (the NeoForged repository is unreachable from this machine).
+    def bundledLibNames = ['sqlite-jdbc-3.46.1.0.jar', 'snakeyaml-2.2.jar']
+    def bundledLibs = bundledLibNames.collect { name ->
+        def found = fileTree(gradle.gradleUserHomeDir) {
+            include "**/modules-2/files-2.1/**/${name}"
+        }.files.find { it.name == name }
+        if (found == null) {
+            throw new GradleException("Bundled library not found in the Gradle cache: ${name}")
+        }
+        found
+    }
+    inputs.files(bundledLibs)
+    // Jar-in-jar: Forge puts a nested library on the classpath only when it is registered in
+    // META-INF/jarjar/metadata.json (JarSelector hardcodes that path, verified by disassembly).
+    // Copying jars in without the manifest leaves them invisible to the loader.
+    from(bundledLibs) {
+        into "META-INF/jarjar"
+    }
+    dependsOn writeJarjarMetadata
+    from(jarjarMetaDir)
+
+    // Forge has no mod-metadata field for mixin configs: the Mixin platform agent reads the
+    // MixinConfigs attribute from this jar's manifest (MixinPlatformAgentDefault). Fabric/Quilt get
+    // the list from fabric.mod.json instead, which is why only the Forge-family tasks set it.
+    // Without this line none of the tpa.mixin classes apply, so TpaMod never initializes and the
+    // mod looks loaded but does nothing.
+    manifest {
+        attributes(
+                'MixinConfigs': 'assets/teleportplayerassist/teleportplayerassist.mixins.json'
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1.20.1 is the only Forge generation whose runtime still uses SRG member names
+// (m_123456_); every later generation loads mods with the Mojang names the sources
+// are compiled against.  ForgeGradle 7 has no reobf task for legacy versions, so the
+// official tool (ForgeAutoRenamingTool) is invoked directly after the jar is built:
+// it rewrites the bytecode, while the refmap it needs for the annotation strings
+// (method = "tickServer" ...) is generated from the same tsrg and packed into the jar.
+// Both halves are required - FART does not touch annotations, and a refmap cannot fix
+// a method body that calls Commands.getDispatcher() by name.
+def forgeRuntimeNamespace = vp.getProperty("forge_runtime_namespace", "mojang")
+if (forgeRuntimeNamespace == "srg") {
+    def mavenizerCaches = new File(gradle.gradleUserHomeDir, "caches/minecraftforge/forgegradle/mavenizer/caches")
+    def findCached = { File root, String pattern ->
+        if (root == null || !root.isDirectory()) {
+            return null
+        }
+        def hits = project.fileTree(root) { include pattern }.files.toList().sort { it.absolutePath }
+        return hits.isEmpty() ? null : hits.last()
+    }
+    def fartJar = findCached(mavenizerCaches, "**/ForgeAutoRenamingTool-*-all.jar")
+    if (fartJar == null) {
+        fartJar = findCached(new File(gradle.gradleUserHomeDir, "caches/modules-2/files-2.1"), "**/ForgeAutoRenamingTool-*-all.jar")
+    }
+    def tsrgCache = findCached(mavenizerCaches, "**/official-" + mcVersion + "-obf.tsrg")
+    def tsrgGzCache = tsrgCache == null ? findCached(mavenizerCaches, "**/official-" + mcVersion + "-obf.tsrg.gz") : null
+
+    jar {
+        doLast {
+            def jarFile = archiveFile.get().asFile
+            if (fartJar == null) {
+                throw new GradleException("ForgeAutoRenamingTool is missing from the Gradle cache")
+            }
+            def buildDir = project.layout.buildDirectory.get().asFile
+            def tsrg = tsrgCache
+            if (tsrg == null) {
+                if (tsrgGzCache == null) {
+                    throw new GradleException("SRG mappings are missing from the Gradle cache for " + mcVersion)
+                }
+                tsrg = new File(buildDir, "srg/official-" + mcVersion + "-obf.tsrg")
+                tsrg.parentFile.mkdirs()
+                new GZIPInputStream(new FileInputStream(tsrgGzCache)).withCloseable { ins ->
+                    tsrg.withOutputStream { os -> os << ins }
+                }
+            }
+
+            // Members the mixin annotations point at, grouped by the class that owns them.
+            def wanted = [
+                "net/minecraft/server/MinecraftServer"    : ["runServer", "tickServer", "stopServer", "buildServerStatus"],
+                "net/minecraft/server/level/ServerPlayer" : ["die"]
+            ]
+            // The refmap is keyed by the mixin class, not by the target class:
+            // ReferenceMapper.remapWithContext looks the context up first.
+            def mixinContexts = [
+                "tpa/mixin/ServerStartMixin" : "net/minecraft/server/MinecraftServer",
+                "tpa/mixin/RtpTickMixin"     : "net/minecraft/server/MinecraftServer",
+                "tpa/mixin/PlayerDeathMixin" : "net/minecraft/server/level/ServerPlayer"
+            ]
+            def srgByOwner = [:]
+            String currentOwner = null
+            tsrg.eachLine("UTF-8") { String line ->
+                if (line.isEmpty()) {
+                    return
+                }
+                if (line.codePointAt(0) != 9) {
+                    def head = line.split(" ")[0]
+                    currentOwner = wanted.containsKey(head) ? head : null
+                    return
+                }
+                if (currentOwner == null) {
+                    return
+                }
+                def parts = line.trim().split(" ")
+                if (parts.length < 3) {
+                    return
+                }
+                if (wanted[currentOwner].contains(parts[0])) {
+                    def table = srgByOwner[currentOwner]
+                    if (table == null) {
+                        table = [:]
+                        srgByOwner[currentOwner] = table
+                    }
+                    table[parts[0]] = parts[parts.length - 1]
+                }
+            }
+            wanted.each { String owner, List members ->
+                members.each { member ->
+                    if (srgByOwner[owner] == null || srgByOwner[owner][member] == null) {
+                        throw new GradleException("No SRG name for " + owner + "." + member)
+                    }
+                }
+            }
+            def refmap = [mappings: [:]]
+            mixinContexts.each { String ctx, String mcClass ->
+                def table = [:]
+                srgByOwner[mcClass].each { name, srg -> table[name] = srg }
+                refmap.mappings[ctx] = table
+            }
+
+            def scratch = new File(buildDir, "srg/remap")
+            scratch.deleteDir()
+            scratch.mkdirs()
+            def remapped = new File(scratch, jarFile.name)
+
+            // FART needs the game jar for hierarchy information; without a library it
+            // aborts with "Failed to execute task <class>".
+            def libs = []
+            def recompiled = findCached(mavenizerCaches, "**/" + mcVersion + "-" + forgeVersion + "/official/" + mcVersion + "/recompiled.jar")
+            if (recompiled != null) {
+                libs.add(recompiled)
+            }
+            def slf4j = configurations.compileClasspath.files.findAll { it.name.startsWith("slf4j-api-") && it.name.endsWith(".jar") }
+            if (slf4j.isEmpty()) {
+                libs.addAll(configurations.compileClasspath.files.findAll { it.name.endsWith(".jar") })
+            } else {
+                libs.addAll(slf4j)
+            }
+
+            def javaExe = new File(System.getProperty("java.home"), "bin/java.exe")
+            if (!javaExe.exists()) {
+                javaExe = new File(System.getProperty("java.home"), "bin/java")
+            }
+            def execArgs = ["-jar", fartJar.absolutePath, "--input", jarFile.absolutePath,
+                            "--output", remapped.absolutePath, "--names", tsrg.absolutePath,
+                            "--threads", "8"]
+            libs.each { lib ->
+                execArgs.add("--lib")
+                execArgs.add(lib.absolutePath)
+            }
+            logger.lifecycle("Remapping " + jarFile.name + " onto SRG member names")
+            services.get(org.gradle.process.ExecOperations).exec { spec ->
+                spec.executable = javaExe.absolutePath
+                spec.args = execArgs
+            }
+            if (!remapped.exists()) {
+                throw new GradleException("ForgeAutoRenamingTool produced no output jar")
+            }
+
+            def refmapEntry = "assets/teleportplayerassist/teleportplayerassist.refmap.json"
+            def refmapBytes = JsonOutput.prettyPrint(JsonOutput.toJson(refmap)).getBytes("UTF-8")
+            def staged = new File(scratch, "staged.jar")
+            new ZipFile(remapped).withCloseable { zip ->
+                new ZipOutputStream(new FileOutputStream(staged)).withCloseable { out ->
+                    zip.entries().each { entry ->
+                        if (entry.name == refmapEntry) {
+                            return
+                        }
+                        out.putNextEntry(new ZipEntry(entry.name))
+                        if (!entry.isDirectory()) {
+                            zip.getInputStream(entry).withCloseable { ins -> out.write(ins.bytes) }
+                        }
+                        out.closeEntry()
+                    }
+                    out.putNextEntry(new ZipEntry(refmapEntry))
+                    out.write(refmapBytes)
+                    out.closeEntry()
+                }
+            }
+            Files.move(staged.toPath(), jarFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            logger.lifecycle("Packed " + refmapEntry + " into " + jarFile.name)
+        }
+    }
+}

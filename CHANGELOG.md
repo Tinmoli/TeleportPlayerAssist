@@ -4,6 +4,40 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [1.0.8] - 2026-12-04
+
+### Added
+
+- **Quilt, NeoForge and Forge support.** The same feature set now runs on Fabric, Quilt, NeoForge and Forge.
+- **Nine game versions.** 1.20.1, 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2 and 26.3 are supported; Forge covers all nine while NeoForge covers eight, because NeoForge has no release before 1.20.2.
+- **Death points survive restarts.** The death location is stored in the world database, so `/back` still returns to where the player died after a server restart or a re-login; a new `back.deathExpireSeconds` setting controls how long it is kept, with `0` meaning forever.
+- **Manual update check.** A new `/tpaupdate` command and `update` config section control the check interval, whether pre-releases are included and who is notified.
+- **Real skins in the chest menus.** Player heads prefer the skin of an online player, prefer SkinsRestorer when it is installed, can look a player up by name on offline servers, and fall back to the default head only when everything fails; a new `skin` config section can disable lookups or change the cache lifetime.
+
+### Changed
+
+- **Random teleport (`/rtp`)** A search always resolves within `rtp.searchDeadlineSeconds` instead of hanging; a new `rtp.worlds` whitelist defaults to the overworld alone and can be edited; the section dropped the failure cooldown, attempt cap, overall timeout, chunk-load timeout and damage protection, and gained seven keys for search timing, pipeline depth, one chunk-load timeout, attempts per tick, border margin and the two prefilters. A tree canopy no longer rejects a column — the search walks through the leaves and lands on the ground below — and two prefilters drop blacklisted biomes and columns at or below sea level before any chunk is generated, so a search succeeds in a world that was never pre-generated.
+- **The config file maintains itself.** On startup and on `/tpareload` the mod fills in missing keys, removes obsolete ones together with their comment lines and refreshes outdated comment text, while user values and user-written comments are left untouched and all changes are written in a single pass.
+- **Language files stay in sync.** Startup and `/tpareload` add new bundled keys and drop keys removed from the bundle, keep player translations and player-added keys, include custom language files in the sync, and log a single summary line per sync.
+- **Update notifications go to operators by default.** Regular players no longer get a new-version notice when they join (off by default), while operators still do.
+
+### Fixed
+
+- A queued delayed teleport no longer fires after it was replaced or cancelled.
+- Teleport particles and countdowns no longer touch player and world state from an async thread, and no longer keep the server process alive.
+- TPA request reminders are no longer shown as expired by mistake, requests are removed exactly at 120 seconds, and no expiry reminder is sent after a request was accepted or denied.
+- The accept and deny buttons in TPA chat messages now run on the first click without a second confirmation.
+- Running player-only commands from the console no longer fails with a context error.
+- The `back`, `home`, `tpa`, `warp`, `spawn` and `rtp` toggles now really take effect, and released builds no longer ignore the Warp toggle.
+- `home.playerMaximum` is enforced: extra homes cannot be created past the limit, a duplicate name is no longer reported as over the limit, and negative values are corrected to `0`.
+- An older or partly damaged save file with empty fields no longer breaks startup.
+- `/rtp` no longer fails to find a safe spot when the target chunk is not loaded yet, checks headroom at the landing spot and limits the search height in the Nether.
+- `/rtp` no longer refuses every forest, taiga and jungle column because of the canopy above the ground, and a successful landing now clears the fall distance so the teleport itself cannot turn into fall damage.
+- `/tpals` now shows the storage import command to operators and no longer adds a redundant operator suffix to operator commands.
+- On Fabric, clicking a button in the icon menus now responds, where clicks previously did nothing.
+
+---
+
 ## [1.0.7] - 2026-09-27
 
 - Reorganize Java packages and file names, separate configuration/storage models and split language, messaging and teleport helpers into focused classes. Normalize naming, imports and formatting without changing gameplay or storage schemas.

@@ -1,0 +1,243 @@
+// NeoForge support through ModDevGradle. Unlike Forge, this plugin works on Gradle 9.
+plugins {
+    id 'net.neoforged.moddev' version '2.0.149'
+}
+
+base {
+    archivesName = "${mod_id}-neoforge-${minecraft_version}"
+}
+
+java {
+    sourceCompatibility = JavaVersion.toVersion(java_version)
+    targetCompatibility = JavaVersion.toVersion(java_version)
+}
+
+// NeoFormRuntime writes lock files next to its cache; keeping that inside the project avoids the
+// system temp/cache locations this sandbox denies to forked processes.
+// NeoFormRuntime roots its cache and lock files at a "home" directory it defaults to the Gradle
+// user home. Pointing that at the project keeps forked processes writing inside the workspace,
+// which is where this sandbox actually allows them to create files.
+tasks.matching { it.name.startsWith('createMinecraftArtifacts') }.configureEach {
+    // javac is the compiler for every version. The earlier split towards ECJ came from a failure
+    // that was really the zipfs problem below: with NeoFormRuntime running on a project-local JVM
+    // every write failed and javac only reported an unexplained error on the generated
+    // package-info.java files. On an external JVM javac compiles all of them. ECJ must not be used:
+    // it cannot resolve the record component accessors in 1.21.11's ColorModifier.BlendToGray and
+    // dies with "Pb(70) brightness cannot be resolved or is not a field".
+    // Overridable per build with -Pneo_ecj=true/false while a version is being diagnosed.
+    if (it.hasProperty('useEclipseCompiler')) {
+        def override = project.findProperty('neo_ecj')
+        it.useEclipseCompiler.set(override == null ? false : override.toBoolean())
+    }
+    def home = rootProject.file('.tools/nfrt-home')
+    home.mkdirs()
+    if (it.hasProperty('homeDirectory')) {
+        it.homeDirectory.set(home)
+    }
+    // NeoFormRuntime recompiles Minecraft inside a zip FileSystem and javac writes the class files
+    // straight into it. A JDK whose own installation lives under the project directory reports that
+    // FileSystem as read-only, so every write fails and the node dies with a bare "Compilation
+    // failed" plus null diagnostics. NeoFormRuntime therefore has to run on a JVM installed outside
+    // the project: javaExecutable is the runtime that performs the recompile, toolsJavaExecutable is
+    // the one handed to the external tools. Both default to the Gradle JVM, which is outside the
+    // project here, and -Pnfrt_java=<path to java> overrides them when it is not.
+    def toolJava = project.findProperty('nfrt_java')
+    if (toolJava == null) {
+        toolJava = new File(System.getProperty('java.home'), 'bin/java.exe').absolutePath
+    }
+    if (it.hasProperty('javaExecutable')) {
+        it.javaExecutable.set(toolJava)
+    }
+    if (it.hasProperty('toolsJavaExecutable')) {
+        it.toolsJavaExecutable.set(toolJava)
+    }
+}
+
+// NeoFormRuntime builds its own compile classpath for the recompile node and leaves JSpecify out,
+// even though 1.21.x sources import @NullMarked from it; without it every package-info.java fails.
+// The configurations appear once the plugin has applied, hence afterEvaluate.
+afterEvaluate {
+    ['neoFormRuntimeDependenciesCompileClasspath',
+     'neoFormRuntimeDependenciesNeoForgeClasses'].each { name ->
+        def config = configurations.findByName(name)
+        if (config != null) {
+            dependencies.add(name, 'org.jspecify:jspecify:1.0.0')
+        }
+    }
+}
+
+// The menu and the item decoration each follow their own API boundary and are selected
+// independently: 1.21.11 still has ClickType but has already moved to the modern tooltip component,
+// so the two dimensions cannot be folded into the compat generation. Both source sets are always
+// present, so a generation that is not used simply contributes no directory.
+sourceSets {
+    main {
+        java {
+            srcDirs 'src/main/java'
+            srcDir "src/main/java-menu-${gradle.ext.menuGeneration}"
+            srcDir "src/main/java-decoration-${gradle.ext.decorationGeneration}"
+        }
+    }
+}
+
+neoForge {
+    version = project.neoforge_version
+    runs {
+        server {
+            server()
+        }
+    }
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
+repositories {
+    mavenCentral()
+    maven { name = 'AliyunMirror'; url = 'https://maven.aliyun.com/repository/public' }
+    // neoforged.net is DNS-poisoned here; BMCLAPI mirrors the same repository byte for byte.
+    maven { name = 'NeoForged'; url = 'https://bmclapi2.bangbang93.com/maven' }
+    exclusiveContent {
+        forRepository {
+            maven { name = 'MojangLibraries'; url = 'https://libraries.minecraft.net' }
+        }
+        filter { includeGroupAndSubgroups('com.mojang') }
+    }
+}
+
+dependencies {
+    implementation project(':common')
+    def gen = gradle.ext.compatGeneration
+    implementation project(":compat:${gen}")
+
+    // Runtime libraries. They are declared here so the classpath is complete, and nested into the
+    // jar by the jar task below, because NeoForge loads nothing that the metadata does not declare.
+}
+
+// The vanilla menu override must name the click enum, which is ClickType up to 1.21.1 and
+// ContainerInput from 26.x. Detect it from the compile classpath and pass it to the compiler.
+def clickEnumType = null
+tasks.register('detectClickEnum') {
+    def cp = configurations.named('compileClasspath')
+    doLast {
+        def found = 'ClickType'
+        cp.get().files.each { f ->
+            if (f.name.endsWith('.jar')) {
+                def entries = new java.util.zip.ZipFile(f).withCloseable { it.entries().collect { e -> e.name } }
+                if (entries.any { it == 'net/minecraft/world/inventory/ContainerInput.class' }) found = 'ContainerInput'
+            }
+        }
+        rootProject.file('build/click-enum.txt').with { parentFile.mkdirs(); text = found }
+        println "click enum: " + found
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = Integer.parseInt(java_version)
+}
+
+processResources {
+    // A jar built against 21.1.268 must still load on a server running 21.1.252, so the NeoForge
+    // dependency is expressed at minor granularity: 21.1.268 -> [21.1,), 26.3.0.118 -> [26.3,).
+    def neoParts = project.neoforge_version.toString().split('\\.')
+    def neoMinor = neoParts.length >= 2 ? neoParts[0] + '.' + neoParts[1] : neoParts[0]
+    def expandProps = [
+        'version'                : version,
+        'minecraft_version'      : minecraft_version,
+        'minecraft_version_range': project.findProperty('minecraft_version_range') ?: minecraft_version,
+        'neoforge_version'       : project.neoforge_version,
+        'neoforge_version_range' : "[${neoMinor},)",
+        'mod_id'                 : mod_id,
+        'mod_name'               : mod_name,
+        'mod_author'             : mod_author,
+        // A bare "description" inside a task configuration block resolves to the task's own
+        // description, which is the generic "Processes main resources." here; the mod description
+        // is the project property inherited from the root gradle.properties.
+        'description'            : project.description ?: description,
+        'license'                : license
+    ]
+    inputs.properties(expandProps)
+    filesMatching(['META-INF/neoforge.mods.toml']) {
+        expand expandProps
+    }
+}
+
+// NeoForge only classpath-loads nested jars that are registered in META-INF/jarjar/metadata.json;
+// the schema was read back from neoforge-21.11.48-universal.jar.
+def jarjarLibs = [
+        [file: "sqlite-jdbc-3.46.1.0.jar", group: "org.xerial", artifact: "sqlite-jdbc", version: "3.46.1.0"],
+        [file: "snakeyaml-2.2.jar", group: "org.yaml", artifact: "snakeyaml", version: "2.2"]
+]
+
+def jarjarMetaDir = layout.buildDirectory.dir("jarjar-meta")
+
+def writeJarjarMetadata = tasks.register("writeJarjarMetadata") {
+    def outDir = jarjarMetaDir
+    def libs = jarjarLibs
+    outputs.dir(outDir)
+    doLast {
+        def entries = libs.collect { lib ->
+            "    {\n" +
+            "      \"identifier\": { \"group\": \"${lib.group}\", \"artifact\": \"${lib.artifact}\" },\n" +
+            "      \"version\": { \"range\": \"[${lib.version},)\", \"artifactVersion\": \"${lib.version}\" },\n" +
+            "      \"path\": \"META-INF/jarjar/${lib.file}\",\n" +
+            "      \"isObfuscated\": false\n" +
+            "    }"
+        }
+        def target = new File(outDir.get().asFile, "META-INF/jarjar/metadata.json")
+        target.parentFile.mkdirs()
+        target.text = "{\n  \"jars\": [\n" + entries.join(",\n") + "\n  ]\n}\n"
+    }
+}
+
+jar {
+    archiveFileName.set("${mod_id}-neoforge-${minecraft_version}-v${version}.jar")
+    exclude '**/*.md'
+
+    // Inline the shared modules so the artifact is a single loadable jar.
+    def inlined = files(
+            project(':common').tasks.named('jar').flatMap { it.archiveFile },
+            project(":compat:${gradle.ext.compatGeneration}").tasks.named('jar').flatMap { it.archiveFile })
+    inputs.files(inlined)
+    from { inlined.collect { zipTree(it) } }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    // NeoForge discovers bundled libraries under META-INF/jarjar and needs them declared in the mod
+    // metadata; without them the mod fails at startup with NoClassDefFoundError on SQLite.
+    //
+    // The jars are taken from the Gradle cache by path rather than through a configuration: the
+    // NeoForge plugin resolves its own classpaths during configuration, and adding a resolvable
+    // configuration here made the jar task fail before any code was compiled.
+    def bundledLibNames = ['sqlite-jdbc-3.46.1.0.jar', 'snakeyaml-2.2.jar']
+    def bundledLibs = bundledLibNames.collect { name ->
+        def found = fileTree(gradle.gradleUserHomeDir) {
+            include "**/modules-2/files-2.1/**/${name}"
+        }.files.find { it.name == name }
+        if (found == null) {
+            throw new GradleException("Bundled library not found in the Gradle cache: ${name}")
+        }
+        found
+    }
+    inputs.files(bundledLibs)
+    from(bundledLibs) {
+        into 'META-INF/jarjar'
+    }
+    dependsOn writeJarjarMetadata
+    from(jarjarMetaDir)
+
+    from(rootProject.file('LICENSE')) {
+        rename { "${it}-${mod_id}" }
+    }
+}
+// Diagnostic: dump the compile classpath so the mapped Minecraft jar can be inspected directly.
+tasks.register('printNeoCompileClasspath') {
+    def cp = configurations.findByName('compileClasspath')
+    doLast {
+        def out = rootProject.file('build/neo-cp.txt')
+        out.parentFile.mkdirs()
+        out.text = (cp?.files?.collect { it.absolutePath } ?: []).join('\n')
+        println "wrote " + out
+    }
+}

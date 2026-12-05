@@ -1,0 +1,38 @@
+{
+    "schemaVersion": 1,
+    "id": "${mod_id}",
+    "version": "${version}",
+    "name": "${mod_name}",
+    "description": "${description}",
+    "authors": [
+        "${mod_author}"
+    ],
+    "contact": {
+        "homepage": "https://github.com/Tinmoli/TeleportPlayerAssist",
+        "sources": "https://github.com/Tinmoli/TeleportPlayerAssist",
+        "issues": "https://github.com/Tinmoli/TeleportPlayerAssist/issues"
+    },
+    "license": "${license}",
+    "icon": "assets/teleportplayerassist/icon.png",
+    "environment": "*",
+    "entrypoints": {
+        "main": [
+            "tpa.fabric.TpaFabric"
+        ]
+    },
+    ${sgui_jar_entry}"mixins": [
+        "assets/teleportplayerassist/teleportplayerassist.mixins.json"
+    ],
+    "custom": {
+        "modmenu": {
+            "links": {
+                "modmenu.modrinth": "https://modrinth.com/mod/teleportplayerassist"
+            }
+        }
+    },
+    "depends": {
+        "fabricloader": ">=${loader_version}",
+        "minecraft": "~${minecraft_version}",
+        "java": ">=${java_version}"
+    }
+}

@@ -1,0 +1,148 @@
+name: Publish TPA
+
+# Manual only. Nothing is published by a push: run this after the build has been tested.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Mod version to publish, for example 1.0.8'
+        required: true
+        type: string
+      version_type:
+        description: 'Modrinth version type'
+        required: true
+        default: release
+        type: choice
+        options:
+          - release
+          - beta
+          - alpha
+      dry_run:
+        description: 'Dry run: print the payloads, upload nothing'
+        required: true
+        default: true
+        type: boolean
+      create_release:
+        description: 'Also create a GitHub Release with the same jars'
+        required: true
+        default: true
+        type: boolean
+      publish_scope:
+        description: 'Which jars to publish'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - one
+      only:
+        description: 'With scope=one, the single target as <mc>-<loader>, for example 26.3-neoforge'
+        required: false
+        default: ''
+        type: string
+
+# Creating the release needs write access; without this the default token is read-only in some repos.
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Minecraft ${{ matrix.mc }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mc:
+          - '1.20.1'
+          - '1.21'
+          - '1.21.1'
+          - '1.21.11'
+          - '26.1'
+          - '26.1.1'
+          - '26.1.2'
+          - '26.2'
+          - '26.3'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Build every loader for Minecraft ${{ matrix.mc }}
+        # JAVA_TOOL_OPTIONS is not cosmetic: the NeoForge decompile step runs out of native memory
+        # on the default heap and dies with "Native memory allocation (malloc) failed".
+        env:
+          JAVA_TOOL_OPTIONS: -Xmx6G
+        run: bash ./gradlew buildAll -Pmc=${{ matrix.mc }} --no-daemon --stacktrace
+      - name: Collect jars
+        uses: actions/upload-artifact@v4
+        with:
+          name: tpa-${{ matrix.mc }}
+          path: platform-*/build/libs/*.jar
+          if-no-files-found: error
+
+  publish:
+    name: Upload to Modrinth
+    needs: build
+    runs-on: ubuntu-latest
+    # Not a matrix job on purpose: the 35 uploads are serial so a failure can never leave
+    # the project half published. Modrinth also rate limits at 300 requests per minute.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download every build
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: tpa-*
+          merge-multiple: true
+      - name: List what will be published
+        run: |
+          echo "version=${{ inputs.version }} type=${{ inputs.version_type }} dry_run=${{ inputs.dry_run }}"
+          find artifacts -name '*.jar' | sort
+      - name: Publish
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          flags="--dist artifacts --version ${{ inputs.version }} --version-type ${{ inputs.version_type }}"
+          if [ "${{ inputs.dry_run }}" != "true" ]; then
+            flags="$flags --no-dry-run"
+          fi
+          if [ "${{ inputs.publish_scope }}" = "one" ]; then
+            # A quick way to validate the token and the tag mapping with a single upload.
+            if [ -z "${{ inputs.only }}" ]; then
+              echo "publish_scope=one needs the only input, for example 26.3-neoforge" >&2
+              exit 1
+            fi
+            flags="$flags --only ${{ inputs.only }}"
+          fi
+          node tools/publish-modrinth.mjs $flags
+      - name: Keep the publish log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: modrinth-publish-log
+          path: .modrinth-publish-*.log
+          if-no-files-found: ignore
+      - name: Create GitHub Release
+        if: ${{ inputs.create_release && !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="v${{ inputs.version }}"
+          awk -v want="## [${{ inputs.version }}]" '
+            index($0, want) == 1 { capture = 1; next }
+            capture && /^## \[/ { exit }
+            capture { print }
+          ' CHANGELOG.md > release-notes.md
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" artifacts/*.jar --clobber
+          else
+            gh release create "$tag" artifacts/*.jar \
+              --title "${{ inputs.version }}" \
+              --notes-file release-notes.md
+          fi
