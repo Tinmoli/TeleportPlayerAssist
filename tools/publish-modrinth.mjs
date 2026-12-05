@@ -65,6 +65,7 @@ console.log(`Changelog: ${changelog.length} characters from CHANGELOG.md [${vers
 
 await preflight(selected);
 
+const projectId = await resolveProjectId();
 const existing = await fetchExistingVersions();
 const logFile = `.modrinth-publish-${version}.log`;
 const created = [];
@@ -83,7 +84,7 @@ for (const jar of selected) {
   }
 
   const payload = {
-    project_id: PROJECT_SLUG,
+    project_id: projectId,
     name: `${version} · ${jar.gameVersion} · ${LOADERS[jar.loader].label}`,
     version_number: version,
     changelog,
@@ -246,6 +247,16 @@ async function preflight(selection) {
   if (unknown.length > 0) {
     fail(`Not a Modrinth game version: ${unknown.join(', ')}. Refusing to publish an unreachable release.`);
   }
+}
+
+/**
+ * Resolves the project's real ID once. The creation endpoint decodes project_id as a base62
+ * ID, so the slug is rejected there even though every read endpoint accepts it.
+ */
+async function resolveProjectId() {
+  const response = await api('GET', `/project/${PROJECT_SLUG}`);
+  if (!response || typeof response.id !== 'string') fail(`Could not resolve the ID of ${PROJECT_SLUG}.`);
+  return response.id;
 }
 
 async function fetchExistingVersions() {
