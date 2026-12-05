@@ -133,7 +133,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          tag="v${{ inputs.version }}"
+          # Tag names carry no "v" prefix, matching the tags published by hand so far.
+          tag="${{ inputs.version }}"
           awk -v want="## [${{ inputs.version }}]" '
             index($0, want) == 1 { capture = 1; next }
             capture && /^## \[/ { exit }
