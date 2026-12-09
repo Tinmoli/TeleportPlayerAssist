@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Minecraft 26.4 on Fabric and Quilt.** The 26.4 release changed three APIs this mod touches, so it ships with its own compat generation; Forge and NeoForge are not included yet, because Forge has no 26.4 build and NeoForge has only a pre-release.
+
+---
+
 ## [1.0.8] - 2026-12-04
 
 ### Added
