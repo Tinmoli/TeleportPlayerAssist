@@ -7,7 +7,7 @@
     "ServerStartMixin",
     "PlayerDeathMixin",
     "CommandsMixin",
-    ${chunk_mixin}"RtpTickMixin"
+    ${command_mixin}${chunk_mixin}"RtpTickMixin"
   ],
   "client": [],
   "server": [],

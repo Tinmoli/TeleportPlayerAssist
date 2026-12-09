@@ -44,7 +44,8 @@ processResources {
         'version'          : version,
         'java_version'     : java_version,
         'minecraft_version': minecraft_version,
-        'chunk_mixin'      : chunk_mixin == null ? '' : chunk_mixin
+        'chunk_mixin'      : chunk_mixin == null ? '' : chunk_mixin,
+        'command_mixin'    : project.findProperty('command_mixin') ?: ''
     ]
     inputs.properties(expandProps)
     filesMatching(['**/*.mixins.json']) {

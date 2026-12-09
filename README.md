@@ -14,8 +14,8 @@ Project URL: [https://github.com/Tinmoli/TeleportPlayerAssist](https://github.co
 
 | Platform | Supported Version |
 |----------|-------------------|
-| Fabric | 1.20.1, 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3 |
-| Quilt | 1.20.1, 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3 |
+| Fabric | 1.20.1, 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3, 26.4 |
+| Quilt | 1.20.1, 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3, 26.4 |
 | NeoForge | 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3 |
 | Forge | 1.20.1, 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3 |
 
@@ -278,7 +278,7 @@ To build every loader artifact for a given version:
 ./gradlew buildAll -Pmc=<version>
 ```
 
-Available versions are `1.20.1`, `1.21`, `1.21.1`, `1.21.11`, `26.1`, `26.1.1`, `26.1.2`, `26.2` and `26.3`.
+Available versions are `1.20.1`, `1.21`, `1.21.1`, `1.21.11`, `26.1`, `26.1.1`, `26.1.2`, `26.2`, `26.3` and `26.4`.
 
 Artifacts: Fabric and Quilt land in `platform-fabric/build/libs` and `platform-quilt/build/libs`, Forge in `platform-forge/build/libs`, NeoForge in `platform-neoforge/build/libs`; the `dist/` directory at the repository root collects every version per loader.
 

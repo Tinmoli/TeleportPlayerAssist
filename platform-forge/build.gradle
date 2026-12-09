@@ -111,7 +111,8 @@ processResources {
         // Pinned to the exact Minecraft this jar was built for: a forge build carries patched
         // vanilla references, so it must not be offered to a different game version at all.
         'minecraft_version_range': "[${mcVersion}]",
-        'chunk_mixin': vp.chunk_mixin ?: ''
+        'chunk_mixin': vp.chunk_mixin ?: '',
+        'command_mixin': vp.command_mixin ?: ''
     ]
     inputs.properties(expandProps)
     filesMatching(['META-INF/mods.toml', '**/*.mixins.json']) {

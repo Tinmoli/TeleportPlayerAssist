@@ -94,6 +94,8 @@ processResources {
         'description'            : project.description ?: description,
         'credits'                : credits,
         'java_version'           : java_version,
+        // Generations whose command tree moved out of reach add their own registration injector.
+        'command_mixin'          : project.findProperty('command_mixin') ?: '',
         // Remapped generations nest SGUI by hand, so the metadata has to declare it: Fabric only
         // loads nested mods listed here, and without this entry SGUI's mixins never run.
         'sgui_jar_entry'         : gradle.ext.loomNeedsMappings

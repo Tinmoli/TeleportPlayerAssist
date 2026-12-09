@@ -13,6 +13,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 
+import tpa.compat.Biomes;
 import tpa.compat.Ids;
 
 import java.util.ArrayList;
@@ -110,7 +111,7 @@ final class RtpTerrainAnalyzer {
     /**
      * Cheap surface estimate for one column, computed from the noise router alone.
      *
-     * <p>{@code ChunkGenerator#getBaseHeight} answers from the world-generation heightmap, so no
+     * <p>The generator height lookup answers from the world-generation heightmap, so no
      * chunk is created and nothing is scheduled. Only the top solid block is considered, which is
      * why a result at or below sea level is enough to reject the candidate: anything that low is
      * ocean, a river bed or a deep ravine floor, and the strict column analysis would reject it
@@ -122,7 +123,7 @@ final class RtpTerrainAnalyzer {
         try {
             return world.getChunkSource()
                     .getGenerator()
-                    .getBaseHeight(
+                    .getFirstFreeHeight(
                             x,
                             z,
                             Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
@@ -141,7 +142,7 @@ final class RtpTerrainAnalyzer {
     /**
      * Answers whether the biome at one position is blacklisted, without loading its chunk.
      *
-     * <p>{@code ServerLevel#getUncachedNoiseBiome} samples the noise router directly, so this costs
+     * <p>The compat biome probe samples the noise router directly, so this costs
      * no chunk generation and no main-thread stall. It only exists on the server level; the
      * {@code LevelReader} variant would ask for a chunk and can therefore never be used here.
      * A generator that cannot sample a position (a custom one, typically) is treated as allowed so
@@ -155,8 +156,11 @@ final class RtpTerrainAnalyzer {
         if (biomeIds.isEmpty() && biomeTags.isEmpty()) return false;
         try {
             Holder<net.minecraft.world.level.biome.Biome> biome =
-                    world.getUncachedNoiseBiome(
-                            QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z));
+                    Biomes.uncachedBiome(
+                            world,
+                            QuartPos.fromBlock(x),
+                            QuartPos.fromBlock(y),
+                            QuartPos.fromBlock(z));
             if (biome.unwrapKey().map(key -> biomeIds.contains(Ids.keyId(key))).orElse(false))
                 return true;
             for (TagKey<net.minecraft.world.level.biome.Biome> tag : biomeTags) {

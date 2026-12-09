@@ -66,11 +66,13 @@ gradle.ext.mcVersion = mc
 include('common')
 include('platform-fabric')
 include('platform-quilt')
-// NeoForge starts at 1.20.2, so a version without a neoforge_version coordinate has no
-// NeoForge target and must not pull the module in (its artifacts cannot be resolved).
+// A loader starts at a given Minecraft version, so a version file without that loader's coordinate
+// has no target for it and must not pull the module in (its artifacts cannot be resolved): NeoForge
+// begins at 1.20.2, and some versions ship before Forge has caught up with them.
 ['platform-neoforge', 'platform-forge'].each { name ->
     if (!new File(settings.rootDir, name).isDirectory()) return
     if (name == 'platform-neoforge' && !versionProps.getProperty('neoforge_version')) return
+    if (name == 'platform-forge' && !versionProps.getProperty('forge_version')) return
     include(name)
 }
 def compatDir = new File(settings.rootDir, "compat/${compatGeneration}")
