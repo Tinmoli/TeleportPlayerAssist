@@ -1,6 +1,7 @@
 package tpa.command;
 
-import tpa.compat.Permissions;
+import tpa.compat.CommandGate;
+import tpa.compat.CommandNodes;
 import com.mojang.brigadier.CommandDispatcher;
 
 import net.minecraft.commands.CommandSourceStack;
@@ -17,9 +18,9 @@ public final class ReloadCommand {
     private ReloadCommand() {}
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(
-                Commands.literal("tpareload")
-                        .requires(source -> Permissions.isOwner(source))
+        CommandNodes.register(dispatcher,
+                CommandNodes.literal("tpareload")
+                        .requires(CommandGate.owner())
                         .executes(
                                 context -> {
                                     try {

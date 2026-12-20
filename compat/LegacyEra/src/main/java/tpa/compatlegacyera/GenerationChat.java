@@ -22,4 +22,10 @@ public final class GenerationChat implements Impl {
         return component.withStyle(
                 style -> style.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command)));
     }
+
+    @Override
+    public MutableComponent openUrl(MutableComponent component, String url) {
+        return component.withStyle(
+                style -> style.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, url)));
+    }
 }

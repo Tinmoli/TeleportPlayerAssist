@@ -1,11 +1,20 @@
 name: Publish TPA
 
-# Manual only. Nothing is published by a push: run this after the build has been tested.
+# Two ways to run:
+# - Push a release tag `<version>` (no "v" prefix): publish.yml validates that the tag equals
+#   gradle.properties `version` and that CHANGELOG.md has a `## [<version>]` section, builds all
+#   eleven targets, verifies the expected 41 jars, uploads them to Modrinth and creates GitHub
+#   Release `<version>` with the same jars and the CHANGELOG section as notes.
+#   Pushing `main` itself only runs Build TPA; create and push the tag after that build passes.
+# - Manual workflow_dispatch: keep dry-run, single-target validation and custom version/scope runs.
 on:
+  push:
+    tags:
+      - '*.*.*'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Mod version to publish, for example 1.0.8'
+        description: 'Mod version to publish, for example 1.0.10'
         required: true
         type: string
       version_type:
@@ -45,9 +54,90 @@ on:
 permissions:
   contents: write
 
+# Never run two releases for the same branch at once; a queued push waits for the running release.
+concurrency:
+  group: publish-tpa-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    name: Resolve release version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      version_type: ${{ steps.resolve.outputs.version_type }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
+      create_release: ${{ steps.resolve.outputs.create_release }}
+      publish_scope: ${{ steps.resolve.outputs.publish_scope }}
+      only: ${{ steps.resolve.outputs.only }}
+      should_build: ${{ steps.resolve.outputs.should_build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve version and check whether it is a new release
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_VERSION_TYPE: ${{ inputs.version_type }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_CREATE_RELEASE: ${{ inputs.create_release }}
+          INPUT_PUBLISH_SCOPE: ${{ inputs.publish_scope }}
+          INPUT_ONLY: ${{ inputs.only }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            version="$INPUT_VERSION"
+            version_type="$INPUT_VERSION_TYPE"
+            dry_run="$INPUT_DRY_RUN"
+            create_release="$INPUT_CREATE_RELEASE"
+            scope="$INPUT_PUBLISH_SCOPE"
+            only="$INPUT_ONLY"
+            should_build="true"
+          else
+            version="$REF_NAME"
+            gradle_version="$(grep -E '^version=' gradle.properties | head -1 | cut -d= -f2- | tr -d '\r[:space:]')"
+            if [ -z "$version" ] || [ -z "$gradle_version" ]; then
+              echo "Missing tag name or gradle.properties version entry" >&2
+              exit 1
+            fi
+            if [ "$version" != "$gradle_version" ]; then
+              echo "Tag $version does not match gradle.properties version $gradle_version; refusing to publish." >&2
+              exit 1
+            fi
+            version_type="release"
+            dry_run="false"
+            create_release="true"
+            scope="all"
+            only=""
+            should_build="true"
+          fi
+          if [ "$should_build" = "true" ]; then
+            if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+              echo "CHANGELOG.md has no '## [$version]' section for version $version" >&2
+              exit 1
+            fi
+            if [ -z "$version_type" ]; then
+              echo "version_type is empty" >&2
+              exit 1
+            fi
+          fi
+          {
+            echo "version=$version"
+            echo "version_type=$version_type"
+            echo "dry_run=$dry_run"
+            echo "create_release=$create_release"
+            echo "publish_scope=$scope"
+            echo "only=$only"
+            echo "should_build=$should_build"
+          } >> "$GITHUB_OUTPUT"
+
   build:
     name: Build Minecraft ${{ matrix.mc }}
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -63,6 +153,7 @@ jobs:
           - '26.2'
           - '26.3'
           - '26.4'
+          - '26.4.1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -83,11 +174,17 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Upload to Modrinth
-    needs: build
+    name: Publish Modrinth and GitHub Release
+    needs: [prepare, build]
+    if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
-    # Not a matrix job on purpose: the 35 uploads are serial so a failure can never leave
-    # the project half published. Modrinth also rate limits at 300 requests per minute.
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      VERSION_TYPE: ${{ needs.prepare.outputs.version_type }}
+      DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
+      CREATE_RELEASE: ${{ needs.prepare.outputs.create_release }}
+      PUBLISH_SCOPE: ${{ needs.prepare.outputs.publish_scope }}
+      ONLY: ${{ needs.prepare.outputs.only }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -99,27 +196,52 @@ jobs:
           path: artifacts
           pattern: tpa-*
           merge-multiple: true
+      - name: Verify complete artifact set (all-or-nothing)
+        # `publish` only starts when every `build` matrix job succeeded, so a failed version already
+        # skips this job. This second guard makes partial or unexpected downloads impossible to upload.
+        run: |
+          set -euo pipefail
+          expected=0
+          missing=0
+          for mc in 1.20.1 1.21 1.21.1 1.21.11 26.1 26.1.1 26.1.2 26.2 26.3 26.4 26.4.1; do
+            for loader in fabric quilt forge neoforge; do
+              if [ "$loader" = "neoforge" ] && { [ "$mc" = "1.20.1" ] || [ "$mc" = "26.4" ] || [ "$mc" = "26.4.1" ]; }; then
+                continue
+              fi
+              expected=$((expected + 1))
+              if ! find artifacts -type f -name "teleportplayerassist-${loader}-${mc}-v*.jar" | grep -q .; then
+                echo "Missing jar: $mc / $loader" >&2
+                missing=$((missing + 1))
+              fi
+            done
+          done
+          count=$(find artifacts -type f -name 'teleportplayerassist-*-v*.jar' | wc -l)
+          echo "Expected $expected jars, found $count, missing $missing."
+          if [ "$missing" -ne 0 ] || [ "$count" -ne "$expected" ]; then
+            echo "Artifact set is incomplete; refusing to publish." >&2
+            exit 1
+          fi
       - name: List what will be published
         run: |
-          echo "version=${{ inputs.version }} type=${{ inputs.version_type }} dry_run=${{ inputs.dry_run }}"
+          echo "version=$VERSION type=$VERSION_TYPE dry_run=$DRY_RUN scope=$PUBLISH_SCOPE only=$ONLY"
           find artifacts -name '*.jar' | sort
-      - name: Publish
+      - name: Publish to Modrinth
         env:
           MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
         run: |
           set -euo pipefail
-          flags="--dist artifacts --version ${{ inputs.version }} --version-type ${{ inputs.version_type }}"
-          if [ "${{ inputs.dry_run }}" != "true" ]; then
+          flags="--dist artifacts --version $VERSION --version-type $VERSION_TYPE"
+          if [ "$DRY_RUN" != "true" ]; then
             flags="$flags --no-dry-run"
           fi
-          if [ "${{ inputs.publish_scope }}" = "one" ]; then
-            # A quick way to validate the token and the tag mapping with a single upload.
-            if [ -z "${{ inputs.only }}" ]; then
+          if [ "$PUBLISH_SCOPE" = "one" ]; then
+            if [ -z "$ONLY" ]; then
               echo "publish_scope=one needs the only input, for example 26.3-neoforge" >&2
               exit 1
             fi
-            flags="$flags --only ${{ inputs.only }}"
+            flags="$flags --only $ONLY"
           fi
+          # On a push this is the real upload; on workflow_dispatch it honours dry_run/scope/only.
           node tools/publish-modrinth.mjs $flags
       - name: Keep the publish log
         if: always()
@@ -129,14 +251,14 @@ jobs:
           path: .modrinth-publish-*.log
           if-no-files-found: ignore
       - name: Create GitHub Release
-        if: ${{ inputs.create_release && !inputs.dry_run }}
+        if: ${{ env.CREATE_RELEASE == 'true' && env.DRY_RUN != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           # Tag names carry no "v" prefix, matching the tags published by hand so far.
-          tag="${{ inputs.version }}"
-          awk -v want="## [${{ inputs.version }}]" '
+          tag="$VERSION"
+          awk -v want="## [$VERSION]" '
             index($0, want) == 1 { capture = 1; next }
             capture && /^## \[/ { exit }
             capture { print }
@@ -145,6 +267,6 @@ jobs:
             gh release upload "$tag" artifacts/*.jar --clobber
           else
             gh release create "$tag" artifacts/*.jar \
-              --title "${{ inputs.version }}" \
+              --title "$VERSION" \
               --notes-file release-notes.md
           fi

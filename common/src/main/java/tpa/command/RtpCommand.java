@@ -1,5 +1,8 @@
 package tpa.command;
 
+import tpa.compat.CommandGate;
+import tpa.compat.CommandNodes;
+
 import com.mojang.brigadier.CommandDispatcher;
 
 import net.minecraft.commands.CommandSourceStack;
@@ -15,13 +18,13 @@ import tpa.rtp.RtpManager;
 public class RtpCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> commandDispatcher) {
-        commandDispatcher.register(
-                Commands.literal("rtp")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("rtp")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.rtp.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.rtp.isEnabled()))
                         .executes(
                                 context -> {
                                     final ServerPlayer player =
@@ -35,7 +38,7 @@ public class RtpCommand {
                                     return 1;
                                 })
                         .then(
-                                Commands.argument("dimension", DimensionArgument.dimension())
+                                CommandNodes.argument("dimension", DimensionArgument.dimension())
                                         .executes(
                                                 context -> {
                                                     final ServerPlayer player =

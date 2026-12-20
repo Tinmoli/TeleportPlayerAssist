@@ -19,6 +19,8 @@ gradle-*-bin.zip
 # ---------- 发行产物 ----------
 # Built jars are published as GitHub Releases; the build output lives in platform-*/build/libs.
 dist/
+# Previous releases kept next to dist/ for byte-level comparison during an upgrade.
+dist-archive/
 
 # ---------- 本地运行数据 ----------
 run/

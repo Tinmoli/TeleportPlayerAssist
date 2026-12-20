@@ -6,9 +6,22 @@
 
 ## [未发布]
 
+---
+
+## [1.0.9] - 2026-12-10
+
 ### 新增
 
-- **Fabric 与 Quilt 支持 Minecraft 26.4。** 26.4 改动本模组涉及的三处 API，因此单独新增一个 compat 世代；Forge 与 NeoForge 暂未包含，前者尚无 26.4 版本，后者只有预发布版。
+- **Fabric、Quilt 与 Forge 支持 Minecraft 26.4。** Forge 使用 67.0.8；NeoForge 暂未包含（仅预发布版）。
+- **Fabric、Quilt 与 Forge 支持 Minecraft 26.4.1。** 复用 Frontier 兼容世代；Forge 使用 68.0.1；NeoForge 暂未包含（仅预发布版）。
+
+### 修复
+
+- **命令可见性与补全跟随配置和权限。** 玩家只看到并能补全自己可用的命令，管理员看到所有已启用命令；配置中关闭的命令隐藏。
+- **26.x 管理员权限恢复为 OP 等级 2。** 改用 `COMMANDS_GAMEMASTER`（等级 2）替换原来的等级 4 检查，OP2 也能使用管理员命令。
+- **更新检查提示更清晰，手动检查不限频。** `/tpaupdate` 无冷却，以彩色多行卡片显示远程/本地版本、游戏版本、加载器与可点击的 Modrinth/GitHub 链接；未找到已发布版本时明确提示，不再报 `unknown`。
+- **支持服务端控制台与完整帮助。** 控制台 `/help` 列出全部已启用命令，`/tpals` 标注仅玩家命令，`/tpaupdate` 将完整结果卡片写入日志，仅玩家命令会给出明确提示。
+- **被动更新检查仅在启动时执行一次。** `update.enabled: true` 时启动后自动检查一次，`/tpareload` 不再触发；移除 `update.checkIntervalMinutes`，旧配置会自动清理。
 
 ---
 

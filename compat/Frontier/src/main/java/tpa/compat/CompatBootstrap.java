@@ -1,9 +1,11 @@
 package tpa.compat;
 
 import tpa.compatfrontier.GenerationChunkAccess;
+import tpa.compatfrontier.GenerationArguments;
 import tpa.compatfrontier.GenerationBiomes;
 import tpa.compatfrontier.GenerationChat;
 import tpa.compatfrontier.GenerationCommandDispatch;
+import tpa.compatfrontier.GenerationCommandNodes;
 import tpa.compatfrontier.GenerationIds;
 import tpa.compatfrontier.GenerationProfiles;
 import tpa.compatfrontier.GenerationSounds;
@@ -32,5 +34,7 @@ public final class CompatBootstrap {
         Profiles.setImpl(new GenerationProfiles());
         Sounds.setImpl(new GenerationSounds());
         CommandDispatch.setImpl(new GenerationCommandDispatch());
+        Arguments.setImpl(new GenerationArguments());
+        CommandNodes.setImpl(new GenerationCommandNodes());
     }
 }

@@ -273,7 +273,6 @@ public class ModConfig {
         public boolean notifyOnJoin = false;
         /** Only operators are told about a newer build; players never see the nag. */
         public boolean notifyOperatorsOnly = true;
-        public int checkIntervalMinutes = 360;
         public boolean includePrerelease = false;
 
         public boolean isEnabled() {
@@ -286,10 +285,6 @@ public class ModConfig {
 
         public boolean isNotifyOperatorsOnly() {
             return notifyOperatorsOnly;
-        }
-
-        public int getCheckIntervalMinutes() {
-            return checkIntervalMinutes;
         }
 
         public boolean isIncludePrerelease() {

@@ -196,7 +196,6 @@ public class ConfigManager {
         update.put("enabled", config.update.enabled);
         update.put("notifyOnJoin", config.update.notifyOnJoin);
         update.put("notifyOperatorsOnly", config.update.notifyOperatorsOnly);
-        update.put("checkIntervalMinutes", config.update.checkIntervalMinutes);
         update.put("includePrerelease", config.update.includePrerelease);
         root.put("update", update);
 
@@ -360,10 +359,6 @@ public class ConfigManager {
         {SECTION_UPDATE + ".enabled", "  # 是否启用更新检查"},
         {SECTION_UPDATE + ".notifyOnJoin", "  # 普通玩家进服时是否提示有新版本"},
         {SECTION_UPDATE + ".notifyOperatorsOnly", "  # 只向管理员提示新版本"},
-        {
-            SECTION_UPDATE + ".checkIntervalMinutes",
-            "  # 自动检查间隔（分钟），0 表示不自动检查"
-        },
         {
             SECTION_UPDATE + ".includePrerelease",
             "  # 是否把预发布版本也视为可更新版本"
@@ -640,7 +635,6 @@ public class ConfigManager {
                             "enabled",
                             "notifyOnJoin",
                             "notifyOperatorsOnly",
-                            "checkIntervalMinutes",
                             "includePrerelease")
                     || !hasKeys(
                             data,
@@ -964,13 +958,6 @@ public class ConfigManager {
                             updateSection,
                             "notifyOperatorsOnly",
                             config.update.notifyOperatorsOnly);
-            config.update.checkIntervalMinutes =
-                    number(
-                            updateSection,
-                            "checkIntervalMinutes",
-                            config.update.checkIntervalMinutes,
-                            0,
-                            7 * 24 * 60);
             config.update.includePrerelease =
                     bool(updateSection, "includePrerelease", config.update.includePrerelease);
         }

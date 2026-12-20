@@ -1,8 +1,10 @@
 package tpa.compat;
 
+import tpa.compatlegacyera.GenerationArguments;
 import tpa.compatlegacyera.GenerationBiomes;
 import tpa.compatlegacyera.GenerationChat;
 import tpa.compatlegacyera.GenerationCommandDispatch;
+import tpa.compatlegacyera.GenerationCommandNodes;
 import tpa.compatlegacyera.GenerationChunkAccess;
 import tpa.compatlegacyera.GenerationIds;
 import tpa.compatlegacyera.GenerationProfiles;
@@ -32,5 +34,7 @@ public final class CompatBootstrap {
         Profiles.setImpl(new GenerationProfiles());
         Sounds.setImpl(new GenerationSounds());
         CommandDispatch.setImpl(new GenerationCommandDispatch());
+        Arguments.setImpl(new GenerationArguments());
+        CommandNodes.setImpl(new GenerationCommandNodes());
     }
 }

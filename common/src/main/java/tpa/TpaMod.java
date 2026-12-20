@@ -108,7 +108,7 @@ public class TpaMod {
             SERVER.getCommands().sendCommands(player);
         }
 
-        UpdateChecker.reset();
+        UpdateChecker.resetForReload();
         Constants.LOGGER.info("Reloaded TPA configuration, SQLite storage, and language files.");
     }
 

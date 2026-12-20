@@ -4,7 +4,7 @@
 
 A Minecraft server-side mod that adds various teleportation-related commands, including /home, /tpa, /back, /rtp, and more.
 
-Current version: **1.0.8**
+Current version: **1.0.9**
 
 Project URL: [https://github.com/Tinmoli/TeleportPlayerAssist](https://github.com/Tinmoli/TeleportPlayerAssist)
 
@@ -14,10 +14,10 @@ Project URL: [https://github.com/Tinmoli/TeleportPlayerAssist](https://github.co
 
 | Platform | Supported Version |
 |----------|-------------------|
-| Fabric | 1.20.1, 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3, 26.4 |
-| Quilt | 1.20.1, 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3, 26.4 |
+| Fabric | 1.20.1, 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3, 26.4, 26.4.1 |
+| Quilt | 1.20.1, 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3, 26.4, 26.4.1 |
 | NeoForge | 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3 |
-| Forge | 1.20.1, 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3 |
+| Forge | 1.20.1, 1.21, 1.21.1, 1.21.11, 26.1, 26.1.1, 26.1.2, 26.2, 26.3, 26.4, 26.4.1 |
 
 ## Dependencies
 
@@ -27,7 +27,7 @@ Project URL: [https://github.com/Tinmoli/TeleportPlayerAssist](https://github.co
 
 ## Available Commands
 
-- `/tpals` - Display all available commands
+- `/tpals` - Display all available commands (also works in the server console, where player-only commands are marked as such)
 - `/spawn [<disableSafetyCheck>]` - Teleport to the Overworld spawn point. Use `true` to skip safety checks
 - `/back [<disableSafetyCheck>]` - Teleport to your last death location. Use `true` to skip safety checks
 - `/sethome <name>` - Set a home location
@@ -46,9 +46,9 @@ Project URL: [https://github.com/Tinmoli/TeleportPlayerAssist](https://github.co
 - `/tpaaccept <player>` - Accept a teleport request
 - `/tpadeny <player>` - Deny a teleport request
 - `/rtp [<dimension>]` - Randomly teleport to a safe spot in the current or the given world; only worlds allowed by the rtp.worlds whitelist are available
-- `/tpastorage json-to-sqlite` - Import legacy JSON into SQLite and automatically reload it (requires administrator permissions)
-- `/tpareload` - Reload configuration, SQLite data, and bundled language files (requires administrator permissions)
-- `/tpaupdate` - Check for an update once, immediately (requires administrator permissions)
+- `/tpastorage json-to-sqlite` - Import legacy JSON into SQLite and automatically reload it (requires administrator permissions; works in the server console)
+- `/tpareload` - Reload configuration, SQLite data, and bundled language files (requires administrator permissions; works in the server console)
+- `/tpaupdate` - Check for an update once, immediately (requires administrator permissions; only shown when `update.enabled` is true; manual checks have no cooldown; the passive check runs once at server startup when enabled; works in the server console too; in game the result is a colored multi-line card with clickable Modrinth and GitHub links, and in the console the same card is written to the server log)
 
 <br>
 
@@ -158,8 +158,6 @@ update:
   notifyOnJoin: false
   # Only notify operators about a new version
   notifyOperatorsOnly: true
-  # Automatic check interval in minutes; 0 disables automatic checks
-  checkIntervalMinutes: 360
   # Whether pre-release versions also count as updates
   includePrerelease: false
 # Skin configuration: skins shown on player heads, cached on the local disk
@@ -199,9 +197,27 @@ All players can open `/warps` and left-click a warp to teleport. The following a
 - `Shift + Left-click` a warp to open the vanilla item icon picker
 - `Shift + Right-click` a warp to quickly restore the default Eye of Ender icon
 
-`/setwarp`, `/delwarp`, `/renamewarp`, `/tpastorage`, and `/tpareload` require
-operator permissions. `/tpals` displays these administrative commands only to
-operators.
+`/setwarp`, `/delwarp`, `/renamewarp`, `/tpastorage`, `/tpareload`, and
+`/tpaupdate` (also requires `update.enabled: true`) require operator permissions.
+`/tpals` displays these administrative commands only to operators; the command tree
+and its completions are filtered by player permissions and config switches too, so
+players only see the commands they can use and operators see every enabled command.
+
+### Server console
+
+The dedicated server console counts as an operator. In the console:
+
+- `/help` lists every enabled Teleport Player Assist command, including the ones that
+  need a player in game.
+- `/tpals` prints the complete command list, tagging entries that cannot be used from
+  the console with "(players only)".
+- `/tpaupdate` runs an update check and writes the full result card (versions, loader
+  and both links) to the server log. `/tpareload` and `/tpastorage json-to-sqlite`
+  also work there.
+- Running a command that needs a player (for example `/home`, `/tpa`, `/warp` or
+  `/setwarp`) replies "This command cannot be used from the console; only a player
+  can run it in game." instead of failing with a raw error. Player visibility in game
+  is unchanged.
 
 `/tpareload` rereads `config.yml` and `storage.db`, synchronizes the bundled
 English and Chinese language files, and clears the language cache. Pending
@@ -278,7 +294,7 @@ To build every loader artifact for a given version:
 ./gradlew buildAll -Pmc=<version>
 ```
 
-Available versions are `1.20.1`, `1.21`, `1.21.1`, `1.21.11`, `26.1`, `26.1.1`, `26.1.2`, `26.2`, `26.3` and `26.4`.
+Available versions are `1.20.1`, `1.21`, `1.21.1`, `1.21.11`, `26.1`, `26.1.1`, `26.1.2`, `26.2`, `26.3`, `26.4` and `26.4.1`.
 
 Artifacts: Fabric and Quilt land in `platform-fabric/build/libs` and `platform-quilt/build/libs`, Forge in `platform-forge/build/libs`, NeoForge in `platform-neoforge/build/libs`; the `dist/` directory at the repository root collects every version per loader.
 

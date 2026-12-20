@@ -1,11 +1,14 @@
 package tpa.update;
 
+import tpa.compat.Chat;
 import tpa.compat.Permissions;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.MinecraftServer;
@@ -17,10 +20,13 @@ import tpa.config.ConfigManager;
 import tpa.language.LanguageManager;
 import tpa.util.MessageService;
 
+import java.net.ConnectException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashSet;
@@ -28,7 +34,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
+
+import javax.net.ssl.SSLException;
 
 /**
  * Optional, opt-out update check against the public Modrinth API.
@@ -42,30 +49,40 @@ public final class UpdateChecker {
     private static final String PROJECT_SLUG = "teleportplayerassist";
     private static final String ENDPOINT =
             "https://api.modrinth.com/v2/project/" + PROJECT_SLUG + "/version";
-    private static final long MANUAL_COOLDOWN_MILLIS = 30_000L;
-
-    private static final AtomicBoolean IN_FLIGHT = new AtomicBoolean(false);
+    private static final String MODRINTH_URL = "https://modrinth.com/mod/" + PROJECT_SLUG;
+    private static final String GITHUB_URL =
+            "https://github.com/Tinmoli/TeleportPlayerAssist";
     private static final Set<UUID> NOTIFIED = new HashSet<>();
 
     private static volatile UpdateInfo latest;
-    private static volatile long nextAutomaticCheck;
-    private static volatile long lastManualCheck;
+    private static volatile boolean automaticCheckStarted;
     private static ExecutorService executor;
 
     private UpdateChecker() {}
 
-    /** Clears cached results; called on startup and on {@code /tpareload}. */
+    /** Clears cached results and arms the passive check for this server start. */
     public static void reset() {
         latest = null;
-        nextAutomaticCheck = 0L;
-        lastManualCheck = 0L;
+        automaticCheckStarted = false;
         synchronized (NOTIFIED) {
             NOTIFIED.clear();
         }
     }
 
     /**
-     * Called once per server tick from the tick hook. Cheap when disabled or when nothing is due.
+     * Clears cached results on {@code /tpareload} without arming another passive check; the passive
+     * check belongs to server startup only. Manual checks are unaffected.
+     */
+    public static void resetForReload() {
+        latest = null;
+        synchronized (NOTIFIED) {
+            NOTIFIED.clear();
+        }
+    }
+
+    /**
+     * Called once per server tick from the tick hook. Runs the passive check once after startup
+     * (the first tick where updates are enabled); later ticks only deliver pending join notices.
      */
     public static void tick(MinecraftServer server) {
         if (ConfigManager.CONFIG == null) return;
@@ -74,55 +91,134 @@ public final class UpdateChecker {
 
         notifyPendingPlayers(server);
 
-        // A non-positive interval means "no automatic checks at all": without this guard the
-        // next deadline would fall on the very same tick and the server would re-query Modrinth
-        // back to back for as long as it runs.
-        int intervalMinutes = ConfigManager.CONFIG.update.getCheckIntervalMinutes();
-        if (intervalMinutes <= 0) return;
-
-        long now = System.currentTimeMillis();
-        if (now < nextAutomaticCheck) return;
-        nextAutomaticCheck = now + intervalMinutes * 60_000L;
-        schedule(server, null);
+        if (automaticCheckStarted) return;
+        automaticCheckStarted = true;
+        schedule(server, null, false);
     }
 
-    /** Handles {@code /tpaupdate}: forces a check, rate limited to one request per 30 seconds. */
+    /**
+     * Handles {@code /tpaupdate}: asks for a fresh check immediately. Manual checks are never
+     * throttled; every call is queued and answered with its own result.
+     */
     public static boolean requestCheck(MinecraftServer server, ServerPlayer requester) {
         if (ConfigManager.CONFIG == null) return false;
         if (!ConfigManager.CONFIG.update.enabled) {
             send(
                     requester,
-                    LanguageManager.getTranslatedText(
-                            "commands.teleport_commands.update.disabled", requester));
+                    inlineMessage(
+                            requester,
+                            "commands.teleport_commands.update.disabled",
+                            ChatFormatting.GRAY));
             return false;
         }
-        long now = System.currentTimeMillis();
-        if (now - lastManualCheck < MANUAL_COOLDOWN_MILLIS) {
-            send(
-                    requester,
-                    LanguageManager.getTranslatedText(
-                            "commands.teleport_commands.update.cooldown", requester));
-            return false;
-        }
-        lastManualCheck = now;
         send(
                 requester,
-                LanguageManager.getTranslatedText(
-                        "commands.teleport_commands.update.checking", requester));
-        schedule(server, requester);
+                inlineMessage(
+                        requester,
+                        "commands.teleport_commands.update.checking",
+                        ChatFormatting.GRAY,
+                        ChatFormatting.ITALIC));
+        schedule(server, requester, true);
         return true;
     }
 
-    private static void schedule(MinecraftServer server, ServerPlayer requester) {
-        if (!IN_FLIGHT.compareAndSet(false, true)) {
-            if (requester != null) {
-                send(
-                        requester,
-                        LanguageManager.getTranslatedText(
-                                "commands.teleport_commands.update.checking", requester));
-            }
-            return;
+    /** One-line status with the shared gold header, used for checking and disabled replies. */
+    private static MutableComponent inlineMessage(
+            ServerPlayer requester, String key, ChatFormatting... styles) {
+        return Component.empty()
+                .append(header(requester))
+                .append(Component.literal(" "))
+                .append(LanguageManager.getTranslatedText(key, requester).withStyle(styles));
+    }
+
+    private static MutableComponent header(ServerPlayer requester) {
+        return LanguageManager.getTranslatedText(
+                        "commands.teleport_commands.update.header", requester)
+                .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD);
+    }
+
+    /**
+     * Builds the result card: title, status, then version/loader details and project links.
+     *
+     * <p>Order: remote version (when one was found), local version, game version, loader, then
+     * Modrinth and GitHub each on its own line. Without a remote version the links follow the
+     * local-version block, so every outcome shares the same layout.
+     */
+    private static MutableComponent resultCard(
+            ServerPlayer requester,
+            String statusKey,
+            ChatFormatting statusColor,
+            String remoteVersion,
+            String gameVersion,
+            String loader,
+            MutableComponent... statusArgs) {
+        MutableComponent root = Component.empty();
+        root.append(header(requester));
+        root.append(Component.literal("\n"));
+        root.append(
+                LanguageManager.getTranslatedText(statusKey, requester, statusArgs)
+                        .withStyle(statusColor));
+        if (remoteVersion != null && !remoteVersion.isEmpty()) {
+            appendDetail(
+                    root,
+                    requester,
+                    "commands.teleport_commands.update.label.remote",
+                    remoteVersion,
+                    ChatFormatting.GOLD);
         }
+        appendDetail(
+                root,
+                requester,
+                "commands.teleport_commands.update.label.local",
+                Constants.VERSION,
+                ChatFormatting.AQUA);
+        appendDetail(
+                root,
+                requester,
+                "commands.teleport_commands.update.label.game",
+                gameVersion,
+                ChatFormatting.WHITE);
+        appendDetail(
+                root,
+                requester,
+                "commands.teleport_commands.update.label.loader",
+                loader,
+                ChatFormatting.WHITE);
+        appendLink(
+                root,
+                requester,
+                "commands.teleport_commands.update.label.modrinth",
+                MODRINTH_URL);
+        appendLink(root, requester, "commands.teleport_commands.update.label.github", GITHUB_URL);
+        return root;
+    }
+
+    private static void appendDetail(
+            MutableComponent root,
+            ServerPlayer requester,
+            String labelKey,
+            String value,
+            ChatFormatting valueColor) {
+        root.append(Component.literal("\n  "));
+        root.append(
+                LanguageManager.getTranslatedText(labelKey, requester)
+                        .withStyle(ChatFormatting.GRAY));
+        root.append(Component.literal(value).withStyle(valueColor));
+    }
+
+    private static void appendLink(
+            MutableComponent root, ServerPlayer requester, String labelKey, String url) {
+        root.append(Component.literal("\n  "));
+        root.append(
+                LanguageManager.getTranslatedText(labelKey, requester)
+                        .withStyle(ChatFormatting.GRAY));
+        MutableComponent link =
+                Component.literal(url).withStyle(ChatFormatting.AQUA, ChatFormatting.UNDERLINE);
+        root.append(Chat.openUrl(link, url));
+    }
+
+    private static void schedule(
+            MinecraftServer server, ServerPlayer requester, boolean manual) {
         String gameVersion = server.getServerVersion();
         String loader = localLoader();
         boolean includePrerelease = ConfigManager.CONFIG.update.includePrerelease;
@@ -134,30 +230,84 @@ public final class UpdateChecker {
                             try {
                                 info = fetch(gameVersion, loader, includePrerelease);
                             } catch (Exception exception) {
-                                failure = exception.getClass().getSimpleName();
+                                failure = failureDetail(exception);
                                 Constants.LOGGER.warn(
                                         "Update check against Modrinth failed: {}",
                                         exception.toString());
-                            } finally {
-                                IN_FLIGHT.set(false);
                             }
                             final UpdateInfo result = info;
                             final String reason = failure;
-                            server.execute(() -> apply(server, result, reason, requester));
+                            server.execute(
+                                    () ->
+                                            apply(
+                                                    server,
+                                                    result,
+                                                    reason,
+                                                    requester,
+                                                    manual,
+                                                    gameVersion,
+                                                    loader));
                         });
     }
 
+    /** Short, readable reason for the failure message; full details stay in the server log. */
+    private static String failureDetail(Exception exception) {
+        if (exception instanceof HttpTimeoutException) return "timeout";
+        if (exception instanceof ConnectException) return "connection";
+        if (exception instanceof UnknownHostException) return "dns";
+        if (exception instanceof SSLException) return "tls";
+        if (exception instanceof JsonParseException) return "invalid response";
+        String message = exception.getMessage();
+        if (exception instanceof IllegalStateException && message != null) {
+            if (message.startsWith("HTTP ")) return message;
+            if (message.startsWith("Unexpected response")) return "invalid response";
+        }
+        return exception.getClass().getSimpleName();
+    }
+
     private static void apply(
-            MinecraftServer server, UpdateInfo info, String failure, ServerPlayer requester) {
+            MinecraftServer server,
+            UpdateInfo info,
+            String failure,
+            ServerPlayer requester,
+            boolean manual,
+            String gameVersion,
+            String loader) {
+        // A manual check from the server console has no player to answer, so the card is written
+        // to the log instead. Automatic checks keep their concise log lines.
+        boolean consoleReply = manual && requester == null;
         if (info == null) {
-            if (requester != null) {
-                String detail = failure == null ? "unknown" : failure;
+            if (failure == null) {
+                // The API answered normally but has nothing published for this exact game version
+                // and loader yet. That is an expected state before a release is uploaded, not a
+                // network failure.
+                Constants.LOGGER.info(
+                        "No published tpa build matches Minecraft {} on {}; local version is {}.",
+                        gameVersion,
+                        loader,
+                        Constants.VERSION);
+                if (requester != null || consoleReply) {
+                    send(
+                            requester,
+                            resultCard(
+                                    requester,
+                                    "commands.teleport_commands.update.status.not_found",
+                                    ChatFormatting.YELLOW,
+                                    null,
+                                    gameVersion,
+                                    loader));
+                }
+            } else if (requester != null || consoleReply) {
                 send(
                         requester,
-                        LanguageManager.getTranslatedText(
-                                "commands.teleport_commands.update.failed",
+                        resultCard(
                                 requester,
-                                Component.literal(detail)));
+                                "commands.teleport_commands.update.status.failed",
+                                ChatFormatting.RED,
+                                null,
+                                gameVersion,
+                                loader,
+                                Component.literal(failure)));
             }
             return;
         }
@@ -171,25 +321,48 @@ public final class UpdateChecker {
         }
 
         if (!info.isNewerThan(Constants.VERSION)) {
+            if (consoleReply) {
+                send(
+                        null,
+                        resultCard(
+                                null,
+                                "commands.teleport_commands.update.status.latest",
+                                ChatFormatting.GREEN,
+                                info.version,
+                                gameVersion,
+                                loader));
+                return;
+            }
+            Constants.LOGGER.info(
+                    "Update check finished: running {}; latest published {}.",
+                    Constants.VERSION,
+                    info.version);
             if (requester != null) {
                 send(
                         requester,
-                        LanguageManager.getTranslatedText(
-                                "commands.teleport_commands.update.latest",
+                        resultCard(
                                 requester,
-                                Component.literal(Constants.VERSION)));
+                                "commands.teleport_commands.update.status.latest",
+                                ChatFormatting.GREEN,
+                                info.version,
+                                gameVersion,
+                                loader));
             }
             return;
         }
 
-        Constants.LOGGER.info(
-                "A newer tpa build is available: {} (running {}). Source: {}",
-                info.version,
-                Constants.VERSION,
-                info.source);
-        if (requester != null) {
-            send(requester, buildNotice(requester, info));
-            markNotified(requester);
+        if (consoleReply) {
+            send(null, buildNotice(null, info));
+        } else {
+            Constants.LOGGER.info(
+                    "A newer tpa build is available: {} (running {}). Source: {}",
+                    info.version,
+                    Constants.VERSION,
+                    info.source);
+            if (requester != null) {
+                send(requester, buildNotice(requester, info));
+                markNotified(requester);
+            }
         }
         notifyPendingPlayers(server);
     }
@@ -225,12 +398,13 @@ public final class UpdateChecker {
     }
 
     private static MutableComponent buildNotice(ServerPlayer player, UpdateInfo info) {
-        return LanguageManager.getTranslatedText(
-                "commands.teleport_commands.update.available",
+        return resultCard(
                 player,
-                Component.literal(info.version),
-                Component.literal(Constants.VERSION),
-                Component.literal(info.downloadUrl));
+                "commands.teleport_commands.update.status.available",
+                ChatFormatting.GREEN,
+                info.version,
+                info.gameVersion,
+                localLoader());
     }
 
     private static boolean isOperator(ServerPlayer player) {
@@ -279,7 +453,9 @@ public final class UpdateChecker {
             throw new IllegalStateException("HTTP " + response.statusCode());
         }
         JsonElement parsed = JsonParser.parseString(response.body());
-        if (!parsed.isJsonArray()) return null;
+        if (!parsed.isJsonArray()) {
+            throw new IllegalStateException("Unexpected response: expected a JSON array of versions");
+        }
         JsonArray versions = parsed.getAsJsonArray();
         UpdateInfo best = null;
         for (JsonElement element : versions) {

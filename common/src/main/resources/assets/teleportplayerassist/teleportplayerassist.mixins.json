@@ -6,7 +6,6 @@
   "mixins": [
     "ServerStartMixin",
     "PlayerDeathMixin",
-    "CommandsMixin",
     ${command_mixin}${chunk_mixin}"RtpTickMixin"
   ],
   "client": [],

@@ -1,8 +1,10 @@
 package tpa.command;
 
-import tpa.compat.Permissions;
+import tpa.compat.Arguments;
+import tpa.compat.CommandGate;
+import tpa.compat.CommandNodes;
 import tpa.compat.Ids;
-import static net.minecraft.commands.Commands.argument;
+import static tpa.compat.CommandNodes.argument;
 
 import static tpa.language.LanguageManager.getTranslatedText;
 import static tpa.storage.StorageManager.STORAGE;
@@ -35,16 +37,17 @@ import java.util.Optional;
 public class WarpCommand {
     public static void register(CommandDispatcher<CommandSourceStack> commandDispatcher) {
 
-        commandDispatcher.register(
-                Commands.literal("setwarp")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("setwarp")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.warp.isEnabled()
-                                                && Permissions.isOwner(source))
+                                CommandGate.playerEnabled(
+                                                () ->
+                                                        ConfigManager.CONFIG != null
+                                                                && ConfigManager.CONFIG.warp
+                                                                        .isEnabled())
+                                        .and(CommandGate.owner()))
                         .then(
-                                argument("name", StringArgumentType.greedyString())
+                                argument("name", Arguments.greedyString())
                                         .executes(
                                                 context -> {
                                                     final String name =
@@ -75,16 +78,16 @@ public class WarpCommand {
                                                     return 1;
                                                 })));
 
-        commandDispatcher.register(
-                Commands.literal("warp")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("warp")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.warp.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.warp.isEnabled()))
                         .then(
-                                argument("name", StringArgumentType.greedyString())
-                                        .suggests(new WarpSuggestionProvider())
+                                argument("name", Arguments.greedyString())
+                                        .suggests(CommandNodes.warpSuggestions())
                                         .executes(
                                                 context -> {
                                                     final String name =
@@ -116,17 +119,18 @@ public class WarpCommand {
                                                     return 1;
                                                 })));
 
-        commandDispatcher.register(
-                Commands.literal("delwarp")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("delwarp")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.warp.isEnabled()
-                                                && Permissions.isOwner(source))
+                                CommandGate.playerEnabled(
+                                                () ->
+                                                        ConfigManager.CONFIG != null
+                                                                && ConfigManager.CONFIG.warp
+                                                                        .isEnabled())
+                                        .and(CommandGate.owner()))
                         .then(
-                                argument("name", StringArgumentType.greedyString())
-                                        .suggests(new WarpSuggestionProvider())
+                                argument("name", Arguments.greedyString())
+                                        .suggests(CommandNodes.warpSuggestions())
                                         .executes(
                                                 context -> {
                                                     final String name =
@@ -158,19 +162,20 @@ public class WarpCommand {
                                                     return 1;
                                                 })));
 
-        commandDispatcher.register(
-                Commands.literal("renamewarp")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("renamewarp")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.warp.isEnabled()
-                                                && Permissions.isOwner(source))
+                                CommandGate.playerEnabled(
+                                                () ->
+                                                        ConfigManager.CONFIG != null
+                                                                && ConfigManager.CONFIG.warp
+                                                                        .isEnabled())
+                                        .and(CommandGate.owner()))
                         .then(
-                                argument("name", StringArgumentType.string())
-                                        .suggests(new WarpSuggestionProvider())
+                                argument("name", Arguments.string())
+                                        .suggests(CommandNodes.warpSuggestions())
                                         .then(
-                                                argument("newName", StringArgumentType.string())
+                                                argument("newName", Arguments.string())
                                                         .executes(
                                                                 context -> {
                                                                     final String name =
@@ -214,13 +219,13 @@ public class WarpCommand {
                                                                     return 1;
                                                                 }))));
 
-        commandDispatcher.register(
-                Commands.literal("warps")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("warps")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.warp.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.warp.isEnabled()))
                         .executes(
                                 context -> {
                                     final ServerPlayer player =

@@ -1,7 +1,10 @@
 package tpa.command;
 
+import tpa.compat.Arguments;
 import tpa.compat.Chat;
-import static net.minecraft.commands.Commands.argument;
+import tpa.compat.CommandGate;
+import tpa.compat.CommandNodes;
+import static tpa.compat.CommandNodes.argument;
 
 import static tpa.language.LanguageManager.getTranslatedText;
 import static tpa.teleport.TeleportSafety.getSafeBlockPos;
@@ -33,13 +36,13 @@ public class BackCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> commandDispatcher) {
 
-        commandDispatcher.register(
-                Commands.literal("back")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("back")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.back.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.back.isEnabled()))
                         .executes(
                                 context -> {
                                     final ServerPlayer player =
@@ -64,7 +67,7 @@ public class BackCommand {
                                     return 1;
                                 })
                         .then(
-                                argument("Disable Safety", BoolArgumentType.bool())
+                                argument("Disable Safety", Arguments.bool())
                                         .executes(
                                                 context -> {
                                                     final boolean safety =

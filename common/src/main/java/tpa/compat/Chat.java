@@ -19,6 +19,9 @@ public final class Chat {
 
         /** Makes the component run {@code command} when clicked. */
         MutableComponent runCommand(MutableComponent component, String command);
+
+        /** Makes the component open {@code url} in a browser when clicked. */
+        MutableComponent openUrl(MutableComponent component, String url);
     }
 
     private static Impl impl;
@@ -40,6 +43,10 @@ public final class Chat {
 
     public static MutableComponent runCommand(MutableComponent component, String command) {
         return impl().runCommand(component, command);
+    }
+
+    public static MutableComponent openUrl(MutableComponent component, String url) {
+        return impl().openUrl(component, url);
     }
 
     /** Convenience: a label that shows {@code tooltip} on hover and runs {@code command} on click. */

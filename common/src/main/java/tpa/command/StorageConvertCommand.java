@@ -1,6 +1,7 @@
 package tpa.command;
 
-import tpa.compat.Permissions;
+import tpa.compat.CommandGate;
+import tpa.compat.CommandNodes;
 import com.mojang.brigadier.CommandDispatcher;
 
 import net.minecraft.commands.CommandSourceStack;
@@ -17,11 +18,11 @@ public final class StorageConvertCommand {
     private StorageConvertCommand() {}
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(
-                Commands.literal("tpastorage")
-                        .requires(source -> Permissions.isOwner(source))
+        CommandNodes.register(dispatcher,
+                CommandNodes.literal("tpastorage")
+                        .requires(CommandGate.owner())
                         .then(
-                                Commands.literal("json-to-sqlite")
+                                CommandNodes.literal("json-to-sqlite")
                                         .executes(
                                                 context -> {
                                                     try {

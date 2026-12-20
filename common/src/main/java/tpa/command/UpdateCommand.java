@@ -1,38 +1,38 @@
 package tpa.command;
 
-import tpa.compat.Permissions;
+import tpa.compat.CommandGate;
+import tpa.compat.CommandNodes;
 import com.mojang.brigadier.CommandDispatcher;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 
 import tpa.TpaMod;
+import tpa.config.ConfigManager;
 import tpa.update.UpdateChecker;
 
-/** {@code /tpaupdate}: forces an immediate update check. */
+/** {@code /tpaupdate}: forces an immediate update check; works in game and in the server console. */
 public final class UpdateCommand {
     private UpdateCommand() {}
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(
-                Commands.literal("tpaupdate")
-                        .requires(source -> Permissions.isOwner(source))
+        CommandNodes.register(dispatcher,
+                CommandNodes.literal("tpaupdate")
+                        .requires(
+                                CommandGate.owner()
+                                        .and(
+                                                CommandGate.enabled(
+                                                        () ->
+                                                                ConfigManager.CONFIG != null
+                                                                        && ConfigManager.CONFIG.update
+                                                                                .isEnabled())))
                         .executes(
                                 context -> {
                                     ServerPlayer player = context.getSource().getPlayer();
-                                    boolean accepted =
-                                            UpdateChecker.requestCheck(TpaMod.SERVER, player);
-                                    if (accepted && player == null) {
-                                        context.getSource()
-                                                .sendSuccess(
-                                                        () ->
-                                                                Component.literal(
-                                                                        "Update check requested; the result is logged and shown to online players."),
-                                                        false);
-                                    }
-                                    return accepted ? 1 : 0;
+                                    return UpdateChecker.requestCheck(TpaMod.SERVER, player)
+                                            ? 1
+                                            : 0;
                                 }));
     }
 }

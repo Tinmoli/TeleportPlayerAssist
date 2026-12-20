@@ -6,9 +6,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+---
+
+## [1.0.9] - 2026-12-10
+
 ### Added
 
-- **Minecraft 26.4 on Fabric and Quilt.** The 26.4 release changed three APIs this mod touches, so it ships with its own compat generation; Forge and NeoForge are not included yet, because Forge has no 26.4 build and NeoForge has only a pre-release.
+- **Minecraft 26.4 on Fabric, Quilt and Forge.** Forge uses 67.0.8; NeoForge is not included yet because it only has pre-release builds.
+- **Minecraft 26.4.1 on Fabric, Quilt and Forge.** Reuses the Frontier compat generation; Forge uses 68.0.1; NeoForge is not included yet because it only has pre-release builds.
+
+### Fixed
+
+- **Command visibility and completions follow settings and permissions.** Players only see and complete commands they can use; operators see every enabled command; commands disabled in the config are hidden.
+- **26.x operator permission is OP level 2 again.** `COMMANDS_GAMEMASTER` (level 2) replaces the level-4 check, restoring administrator commands for OP level 2.
+- **Update check results are clearer; manual checks are unlimited.** `/tpaupdate` has no cooldown and shows a colored multi-line card with remote/local version, game version, loader and clickable Modrinth/GitHub links. No matching published version is reported clearly instead of as `unknown`.
+- **Server console support and complete help.** In the console, `/help` lists every enabled command, `/tpals` marks player-only entries, `/tpaupdate` writes the full result card to the log, and player-only commands reply with a clear message.
+- **Passive update checks run once at server startup.** One automatic check when `update.enabled` is true; `/tpareload` does not re-trigger it. `update.checkIntervalMinutes` is removed and cleaned from old configs.
 
 ---
 

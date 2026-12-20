@@ -1,9 +1,12 @@
 package tpa.command;
 
+import tpa.compat.Arguments;
 import tpa.compat.Ids;
+import tpa.compat.CommandGate;
+import tpa.compat.CommandNodes;
 import tpa.compat.World;
 import tpa.compat.Chat;
-import static net.minecraft.commands.Commands.argument;
+import static tpa.compat.CommandNodes.argument;
 import static net.minecraft.world.level.Level.OVERWORLD;
 
 import static tpa.language.LanguageManager.getTranslatedText;
@@ -35,13 +38,13 @@ import java.util.stream.StreamSupport;
 public class SpawnCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> commandDispatcher) {
-        commandDispatcher.register(
-                Commands.literal("spawn")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("spawn")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.spawn.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.spawn.isEnabled()))
                         .executes(
                                 context -> {
                                     final ServerPlayer player =
@@ -67,7 +70,7 @@ public class SpawnCommand {
                                     return 1;
                                 })
                         .then(
-                                argument("disable_safety", BoolArgumentType.bool())
+                                argument("disable_safety", Arguments.bool())
                                         .executes(
                                                 context -> {
                                                     final boolean safety =

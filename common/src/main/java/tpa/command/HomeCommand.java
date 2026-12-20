@@ -1,7 +1,10 @@
 package tpa.command;
 
+import tpa.compat.Arguments;
+import tpa.compat.CommandGate;
+import tpa.compat.CommandNodes;
 import tpa.compat.Ids;
-import static net.minecraft.commands.Commands.argument;
+import static tpa.compat.CommandNodes.argument;
 
 import static tpa.language.LanguageManager.getTranslatedText;
 import static tpa.storage.StorageManager.STORAGE;
@@ -35,15 +38,15 @@ import java.util.Optional;
 public class HomeCommand {
     public static void register(CommandDispatcher<CommandSourceStack> commandDispatcher) {
 
-        commandDispatcher.register(
-                Commands.literal("sethome")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("sethome")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.home.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.home.isEnabled()))
                         .then(
-                                argument("name", StringArgumentType.greedyString())
+                                argument("name", Arguments.greedyString())
                                         .executes(
                                                 context -> {
                                                     final String name =
@@ -75,13 +78,13 @@ public class HomeCommand {
                                                     return 1;
                                                 })));
 
-        commandDispatcher.register(
-                Commands.literal("home")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("home")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.home.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.home.isEnabled()))
                         .executes(
                                 context -> {
                                     final ServerPlayer player =
@@ -106,14 +109,14 @@ public class HomeCommand {
                                     return 1;
                                 })
                         .then(
-                                argument("name", StringArgumentType.greedyString())
-                                        .suggests(new HomeSuggestionProvider())
+                                argument("name", Arguments.greedyString())
+                                        .suggests(CommandNodes.homeSuggestions())
                                         .requires(
-                                                source ->
-                                                        source.getPlayer() != null
-                                                                && ConfigManager.CONFIG != null
-                                                                && ConfigManager.CONFIG.home
-                                                                        .isEnabled())
+                                                CommandGate.playerEnabled(
+                                                        () ->
+                                                                ConfigManager.CONFIG != null
+                                                                        && ConfigManager.CONFIG.home
+                                                                                .isEnabled()))
                                         .executes(
                                                 context -> {
                                                     final String name =
@@ -146,16 +149,16 @@ public class HomeCommand {
                                                     return 1;
                                                 })));
 
-        commandDispatcher.register(
-                Commands.literal("delhome")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("delhome")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.home.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.home.isEnabled()))
                         .then(
-                                argument("name", StringArgumentType.greedyString())
-                                        .suggests(new HomeSuggestionProvider())
+                                argument("name", Arguments.greedyString())
+                                        .suggests(CommandNodes.homeSuggestions())
                                         .executes(
                                                 context -> {
                                                     final String name =
@@ -187,20 +190,20 @@ public class HomeCommand {
                                                     return 1;
                                                 })));
 
-        commandDispatcher.register(
-                Commands.literal("renamehome")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("renamehome")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.home.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.home.isEnabled()))
                         .then(
-                                argument("name", StringArgumentType.string())
-                                        .suggests(new HomeSuggestionProvider())
+                                argument("name", Arguments.string())
+                                        .suggests(CommandNodes.homeSuggestions())
                                         .then(
                                                 argument(
                                                                 "newName",
-                                                                StringArgumentType.greedyString())
+                                                                Arguments.greedyString())
                                                         .executes(
                                                                 context -> {
                                                                     final String name =
@@ -244,16 +247,16 @@ public class HomeCommand {
                                                                     return 1;
                                                                 }))));
 
-        commandDispatcher.register(
-                Commands.literal("defaulthome")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("defaulthome")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.home.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.home.isEnabled()))
                         .then(
-                                argument("name", StringArgumentType.greedyString())
-                                        .suggests(new HomeSuggestionProvider())
+                                argument("name", Arguments.greedyString())
+                                        .suggests(CommandNodes.homeSuggestions())
                                         .executes(
                                                 context -> {
                                                     final String name =
@@ -286,13 +289,13 @@ public class HomeCommand {
                                                     return 1;
                                                 })));
 
-        commandDispatcher.register(
-                Commands.literal("homes")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("homes")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.home.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.home.isEnabled()))
                         .executes(
                                 context -> {
                                     final ServerPlayer player =

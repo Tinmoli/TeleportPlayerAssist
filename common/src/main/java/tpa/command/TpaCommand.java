@@ -1,6 +1,8 @@
 package tpa.command;
 
 import tpa.compat.Chat;
+import tpa.compat.CommandGate;
+import tpa.compat.CommandNodes;
 import static tpa.language.LanguageManager.getTranslatedText;
 import static tpa.teleport.TeleportSafety.getSafeBlockPos;
 import static tpa.teleport.TeleportService.teleport;
@@ -94,13 +96,13 @@ public class TpaCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> commandDispatcher) {
 
-        commandDispatcher.register(
-                Commands.literal("tpagui")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("tpagui")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.tpa.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.tpa.isEnabled()))
                         .executes(
                                 context -> {
                                     final ServerPlayer player =
@@ -118,15 +120,15 @@ public class TpaCommand {
                                     return 1;
                                 }));
 
-        commandDispatcher.register(
-                Commands.literal("tpa")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("tpa")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.tpa.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.tpa.isEnabled()))
                         .then(
-                                Commands.argument("player", EntityArgument.player())
+                                CommandNodes.argument("player", EntityArgument.player())
                                         .executes(
                                                 context -> {
                                                     final ServerPlayer target =
@@ -145,15 +147,15 @@ public class TpaCommand {
                                                     return 1;
                                                 })));
 
-        commandDispatcher.register(
-                Commands.literal("tpahere")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("tpahere")
                         .requires(
-                                source ->
-                                        source.getPlayer() != null
-                                                && ConfigManager.CONFIG != null
-                                                && ConfigManager.CONFIG.tpa.isEnabled())
+                                CommandGate.playerEnabled(
+                                        () ->
+                                                ConfigManager.CONFIG != null
+                                                        && ConfigManager.CONFIG.tpa.isEnabled()))
                         .then(
-                                Commands.argument("player", EntityArgument.player())
+                                CommandNodes.argument("player", EntityArgument.player())
                                         .executes(
                                                 context -> {
                                                     final ServerPlayer target =
@@ -177,8 +179,8 @@ public class TpaCommand {
         // available command as untrusted and ask for execution confirmation.
         // Runtime checks below preserve tpa.enabled without changing the
         // command tree, matching the older behavior.
-        commandDispatcher.register(
-                Commands.literal("tpaaccept")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("tpaaccept")
                         .executes(
                                 context -> {
                                     // 无参数：自动接受最新的请求
@@ -186,9 +188,8 @@ public class TpaCommand {
                                     if (player == null) {
                                         context.getSource()
                                                 .sendFailure(
-                                                        Component.literal(
-                                                                "This command can only be used by a"
-                                                                        + " player."));
+                                                        CommandNodes
+                                                                .terminalPlayerOnlyMessage());
                                         return 0;
                                     }
                                     if (!ensureTpaEnabled(player)) {
@@ -203,8 +204,8 @@ public class TpaCommand {
                                     return 1;
                                 })
                         .then(
-                                Commands.argument("player", EntityArgument.player())
-                                        .suggests(new TpaSuggestionProvider())
+                                CommandNodes.argument("player", EntityArgument.player())
+                                        .suggests(CommandNodes.tpaSuggestions())
                                         .executes(
                                                 context -> {
                                                     final ServerPlayer player =
@@ -212,11 +213,8 @@ public class TpaCommand {
                                                     if (player == null) {
                                                         context.getSource()
                                                                 .sendFailure(
-                                                                        Component.literal(
-                                                                                "This command can"
-                                                                                    + " only be"
-                                                                                    + " used by a"
-                                                                                    + " player."));
+                                                                        CommandNodes
+                                                                                .terminalPlayerOnlyMessage());
                                                         return 0;
                                                     }
                                                     if (!ensureTpaEnabled(player)) {
@@ -235,8 +233,8 @@ public class TpaCommand {
                                                     return 1;
                                                 })));
 
-        commandDispatcher.register(
-                Commands.literal("tpadeny")
+        CommandNodes.register(commandDispatcher,
+                CommandNodes.literal("tpadeny")
                         .executes(
                                 context -> {
                                     // 无参数：自动拒绝最新的请求
@@ -244,9 +242,8 @@ public class TpaCommand {
                                     if (player == null) {
                                         context.getSource()
                                                 .sendFailure(
-                                                        Component.literal(
-                                                                "This command can only be used by a"
-                                                                        + " player."));
+                                                        CommandNodes
+                                                                .terminalPlayerOnlyMessage());
                                         return 0;
                                     }
                                     if (!ensureTpaEnabled(player)) {
@@ -261,8 +258,8 @@ public class TpaCommand {
                                     return 1;
                                 })
                         .then(
-                                Commands.argument("player", EntityArgument.player())
-                                        .suggests(new TpaSuggestionProvider())
+                                CommandNodes.argument("player", EntityArgument.player())
+                                        .suggests(CommandNodes.tpaSuggestions())
                                         .executes(
                                                 context -> {
                                                     final ServerPlayer player =
@@ -270,11 +267,8 @@ public class TpaCommand {
                                                     if (player == null) {
                                                         context.getSource()
                                                                 .sendFailure(
-                                                                        Component.literal(
-                                                                                "This command can"
-                                                                                    + " only be"
-                                                                                    + " used by a"
-                                                                                    + " player."));
+                                                                        CommandNodes
+                                                                                .terminalPlayerOnlyMessage());
                                                         return 0;
                                                     }
                                                     if (!ensureTpaEnabled(player)) {
