@@ -11,7 +11,8 @@ import java.util.zip.ZipOutputStream
 // block with a mavenizer that publishes the patched game itself.
 plugins {
     id 'java'
-    id 'net.minecraftforge.gradle' version '[7.0.17,8)'
+    // Pinned: dynamic [7.0.17,8) resolution is not reproducible across CI runs.
+    id 'net.minecraftforge.gradle' version '7.0.42'
 }
 
 def mc = (providers.gradleProperty('mc').getOrElse('26.3') as String).trim()
@@ -30,17 +31,6 @@ version = rootProps.version
 group = rootProps.group
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
-
-minecraft {
-    runs {
-        configureEach {
-            workingDir = layout.projectDirectory.dir('run')
-        }
-        register('server') {
-            args '--nogui'
-        }
-    }
-}
 
 repositories {
     // Mirrors come first: forgeMaven carries no third-party libraries and its DNS intermittently
@@ -75,6 +65,17 @@ sourceSets {
     }
 }
 
+// The two runtime libraries are resolved through their own configuration when the jar is built.
+// Scanning the Gradle user cache at configuration time fails on a clean CI runner: the files are
+// not downloaded until dependency resolution runs.
+configurations {
+    bundledForgeJar {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+
 dependencies {
     implementation minecraft.dependency("net.minecraftforge:forge:${mcVersion}-${forgeVersion}")
     // The validator tracks the 26.x event bus API and rejects the older one, so it is only wired in
@@ -87,6 +88,8 @@ dependencies {
     // backend replaces it here.
     implementation 'org.yaml:snakeyaml:2.2'
     implementation 'org.xerial:sqlite-jdbc:3.46.1.0'
+    bundledForgeJar 'org.yaml:snakeyaml:2.2'
+    bundledForgeJar 'org.xerial:sqlite-jdbc:3.46.1.0'
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -153,18 +156,9 @@ jar {
 
     // Runtime libraries have to ship inside the jar: Forge does not put arbitrary Maven artifacts on
     // a mod's classpath, and common/ needs SnakeYAML for the config file and the SQLite driver for
-    // storage. They are read from the Gradle cache by path so the JarJar configuration does not have
-    // to resolve (the NeoForged repository is unreachable from this machine).
-    def bundledLibNames = ['sqlite-jdbc-3.46.1.0.jar', 'snakeyaml-2.2.jar']
-    def bundledLibs = bundledLibNames.collect { name ->
-        def found = fileTree(gradle.gradleUserHomeDir) {
-            include "**/modules-2/files-2.1/**/${name}"
-        }.files.find { it.name == name }
-        if (found == null) {
-            throw new GradleException("Bundled library not found in the Gradle cache: ${name}")
-        }
-        found
-    }
+    // storage. A dedicated configuration resolves them from the declared repositories (Aliyun,
+    // Maven Central) so a fresh CI cache works; no user-cache path scanning is involved.
+    def bundledLibs = configurations.bundledForgeJar
     inputs.files(bundledLibs)
     // Jar-in-jar: Forge puts a nested library on the classpath only when it is registered in
     // META-INF/jarjar/metadata.json (JarSelector hardcodes that path, verified by disassembly).
@@ -206,20 +200,22 @@ if (forgeRuntimeNamespace == "srg") {
         def hits = project.fileTree(root) { include pattern }.files.toList().sort { it.absolutePath }
         return hits.isEmpty() ? null : hits.last()
     }
-    def fartJar = findCached(mavenizerCaches, "**/ForgeAutoRenamingTool-*-all.jar")
-    if (fartJar == null) {
-        fartJar = findCached(new File(gradle.gradleUserHomeDir, "caches/modules-2/files-2.1"), "**/ForgeAutoRenamingTool-*-all.jar")
-    }
-    def tsrgCache = findCached(mavenizerCaches, "**/official-" + mcVersion + "-obf.tsrg")
-    def tsrgGzCache = tsrgCache == null ? findCached(mavenizerCaches, "**/official-" + mcVersion + "-obf.tsrg.gz") : null
-
     jar {
         doLast {
             def jarFile = archiveFile.get().asFile
+            def buildDir = project.layout.buildDirectory.get().asFile
+            // Look these up only after compilation: ForgeGradle downloads FART and the TSRG tables
+            // into the mavenizer cache while it resolves/builds Forge, so on a clean CI cache they
+            // do not exist yet when this script is configured.
+            def fartJar = findCached(mavenizerCaches, "**/ForgeAutoRenamingTool-*-all.jar")
+            if (fartJar == null) {
+                fartJar = findCached(new File(gradle.gradleUserHomeDir, "caches/modules-2/files-2.1"), "**/ForgeAutoRenamingTool-*-all.jar")
+            }
             if (fartJar == null) {
                 throw new GradleException("ForgeAutoRenamingTool is missing from the Gradle cache")
             }
-            def buildDir = project.layout.buildDirectory.get().asFile
+            def tsrgCache = findCached(mavenizerCaches, "**/official-" + mcVersion + "-obf.tsrg")
+            def tsrgGzCache = tsrgCache == null ? findCached(mavenizerCaches, "**/official-" + mcVersion + "-obf.tsrg.gz") : null
             def tsrg = tsrgCache
             if (tsrg == null) {
                 if (tsrgGzCache == null) {
