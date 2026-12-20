@@ -102,6 +102,17 @@ neoForge {
 repositories {
     mavenCentral()
     maven { name = 'AliyunMirror'; url = 'https://maven.aliyun.com/repository/public' }
+    // Runtime libraries nested into the jar must never touch the NeoForged repository (it is
+    // unreachable/slow here and on some CI runners). Pin their groups to the Aliyun mirror.
+    exclusiveContent {
+        forRepository {
+            maven { name = 'BundledLibsAliyun'; url = 'https://maven.aliyun.com/repository/public' }
+        }
+        filter {
+            includeGroup 'org.xerial'
+            includeGroup 'org.yaml'
+        }
+    }
     // neoforged.net is DNS-poisoned here; BMCLAPI mirrors the same repository byte for byte.
     maven { name = 'NeoForged'; url = 'https://bmclapi2.bangbang93.com/maven' }
     exclusiveContent {
@@ -112,13 +123,27 @@ repositories {
     }
 }
 
+// The two runtime libraries are resolved through their own configuration when the jar is built,
+// from the repositories declared below. Scanning the Gradle user cache at configuration/task-graph
+// time fails on a clean CI runner because the jars have not been downloaded yet (sqlite-jdbc is
+// compileOnly in :common, so this project would otherwise never resolve it on its own).
+configurations {
+    bundledNeoJar {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+
 dependencies {
     implementation project(':common')
     def gen = gradle.ext.compatGeneration
     implementation project(":compat:${gen}")
 
-    // Runtime libraries. They are declared here so the classpath is complete, and nested into the
-    // jar by the jar task below, because NeoForge loads nothing that the metadata does not declare.
+    // Runtime libraries. They are nested into the jar by the jar task below, because NeoForge
+    // loads nothing that the metadata does not declare.
+    bundledNeoJar 'org.xerial:sqlite-jdbc:3.46.1.0'
+    bundledNeoJar 'org.yaml:snakeyaml:2.2'
 }
 
 // The vanilla menu override must name the click enum, which is ClickType up to 1.21.1 and
@@ -212,23 +237,7 @@ jar {
     // NeoForge discovers bundled libraries under META-INF/jarjar and needs them declared in the mod
     // metadata; without them the mod fails at startup with NoClassDefFoundError on SQLite.
     //
-    // The jars are taken from the Gradle cache by path rather than through a configuration: the
-    // NeoForge plugin resolves its own classpaths during configuration, and adding a resolvable
-    // configuration here made the jar task fail before any code was compiled. The lookup is a lazy
-    // provider so it runs when the jar executes (after :common:compileJava has downloaded them):
-    // on a clean CI cache they do not exist yet while this project is being configured.
-    def bundledLibNames = ['sqlite-jdbc-3.46.1.0.jar', 'snakeyaml-2.2.jar']
-    def bundledLibs = project.provider {
-        bundledLibNames.collect { name ->
-            def found = fileTree(gradle.gradleUserHomeDir) {
-                include "**/modules-2/files-2.1/**/${name}"
-            }.files.find { it.name == name }
-            if (found == null) {
-                throw new GradleException("Bundled library not found in the Gradle cache: ${name}")
-            }
-            found
-        }
-    }
+    def bundledLibs = configurations.bundledNeoJar
     inputs.files(bundledLibs)
     from(bundledLibs) {
         into 'META-INF/jarjar'
