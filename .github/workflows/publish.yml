@@ -250,6 +250,7 @@ jobs:
         with:
           name: modrinth-publish-log
           path: .modrinth-publish-*.log
+          include-hidden-files: true
           if-no-files-found: ignore
       - name: Create GitHub Release
         if: ${{ env.CREATE_RELEASE == 'true' && env.DRY_RUN != 'true' }}
@@ -264,10 +265,17 @@ jobs:
             capture && /^## \[/ { exit }
             capture { print }
           ' CHANGELOG.md > release-notes.md
+          # Artifacts keep the path they were uploaded with (platform-*/build/libs/*.jar under
+          # artifacts/), so a flat artifacts/*.jar glob finds nothing. Collect every jar recursively.
+          mapfile -d '' -t jars < <(find artifacts -type f -name '*.jar' -print0 | sort -z)
+          if [ "${#jars[@]}" -ne 41 ]; then
+            echo "Expected 41 jars for the GitHub Release, found ${#jars[@]}; refusing to create it." >&2
+            exit 1
+          fi
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" artifacts/*.jar --clobber
+            gh release upload "$tag" "${jars[@]}" --clobber
           else
-            gh release create "$tag" artifacts/*.jar \
+            gh release create "$tag" "${jars[@]}" \
               --title "$VERSION" \
               --notes-file release-notes.md
           fi
