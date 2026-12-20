@@ -214,16 +214,20 @@ jar {
     //
     // The jars are taken from the Gradle cache by path rather than through a configuration: the
     // NeoForge plugin resolves its own classpaths during configuration, and adding a resolvable
-    // configuration here made the jar task fail before any code was compiled.
+    // configuration here made the jar task fail before any code was compiled. The lookup is a lazy
+    // provider so it runs when the jar executes (after :common:compileJava has downloaded them):
+    // on a clean CI cache they do not exist yet while this project is being configured.
     def bundledLibNames = ['sqlite-jdbc-3.46.1.0.jar', 'snakeyaml-2.2.jar']
-    def bundledLibs = bundledLibNames.collect { name ->
-        def found = fileTree(gradle.gradleUserHomeDir) {
-            include "**/modules-2/files-2.1/**/${name}"
-        }.files.find { it.name == name }
-        if (found == null) {
-            throw new GradleException("Bundled library not found in the Gradle cache: ${name}")
+    def bundledLibs = project.provider {
+        bundledLibNames.collect { name ->
+            def found = fileTree(gradle.gradleUserHomeDir) {
+                include "**/modules-2/files-2.1/**/${name}"
+            }.files.find { it.name == name }
+            if (found == null) {
+                throw new GradleException("Bundled library not found in the Gradle cache: ${name}")
+            }
+            found
         }
-        found
     }
     inputs.files(bundledLibs)
     from(bundledLibs) {
